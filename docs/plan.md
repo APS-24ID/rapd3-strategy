@@ -14,7 +14,7 @@ Facts not yet confirmed are marked *(unverified)*.
 | Symmetry policy | Plan the range for the safe symmetry, pick the start for the likely one (below) |
 | Snapshot pair 90° apart | Uncertain: the program must handle consecutive frames well |
 | Flux, beam and crystal size | Given at firing time, in the stream data |
-| Default dose limits | Open: start from the literature values below, calibrate on NE-CAT data |
+| Default dose limits | Open: start from the literature values below; replace them with sensitivities measured on reference datasets (M10) |
 | Mini-kappa | In routine use: kappa strategies are in scope |
 | Insulin test data | May be redistributed |
 
@@ -169,6 +169,61 @@ for tests and for missing values. Without flux, no dose is reported and the plan
 
 The output is a native plan and an anomalous plan, each saying what limited it.
 
+## Radiation sensitivity from a reference dataset
+
+The user's aim (2026-12-18): take a reference collection from one crystal and use it to
+predict how sensitive other crystals of the same kind will be, so a plan spends a measured
+dose budget rather than a literature limit.
+
+**What is measured.** At 100 K the B factor rises about linearly with dose (Kmetko et al.
+2006), and the whole pattern fades with it. For one reflection of resolution d measured at
+doses D₁ and D₂:
+
+    ln(I₂ / I₁) = −a·(D₂ − D₁) − k·(D₂ − D₁) / (2d²)
+
+where k is the rise in B per MGy (Å²/MGy) and a the loss not tied to resolution (per MGy).
+Fitting k and a over all pairs, by resolution shell, gives the sample's sensitivity. A
+dose budget follows from it: the intensity at resolution d halves at
+D½(d) = ln 2 / (a + k / 2d²), and a plan can hold the loss at its target resolution to any
+fraction chosen.
+
+**The reference collection.** Decay must not be confused with the change of absorption and
+scale with rotation, which a single 360° pass mixes into its scaling model. So the
+reference measures the same angles more than once:
+
+- three or more passes over the same range (360°, or a smaller range for high symmetry),
+  each at the same low dose, so the same reflections are measured at rising doses and the
+  linearity of the B rise can be checked;
+- each pass strong enough to measure on its own, and the total chosen so the B rise is
+  clearly measurable (a few Å²) but the crystal is not destroyed;
+- flux, beam profile, crystal size and composition recorded with it (from the stream
+  data), and the beam intensity monitored through the collection, so flux drift is not read
+  as decay;
+- the crystal left where it is between passes.
+
+Each pass's average diffraction-weighted dose comes from RADDOSE-3D (M5).
+
+**Without a second pass**, an existing single-pass run can still give a rough k from the
+scaling program's B against batch, converted to dose. It is marked low confidence, since
+absorption and decay are confounded there: in the insulin run mxi's relative B spans only
+−0.35 to +0.46 Å², and that run records no flux at all, so it has no dose scale.
+
+**Using it.** `rapd3-strategy sensitivity unmerged.mtz --doses passes.json` fits k and a,
+with uncertainties and the per-shell fit, and writes JSON with the schema id
+`rapd3-strategy/sensitivity/1`. A library of these, one per kind of sample, is kept by
+rapd3 (it names users' samples, so it stays out of this public repo). When a new crystal's
+kind has a reference, stage 3 uses its k and a for the dose budget, with the literature
+limits as the fallback and as a sanity bound. Room-temperature and anomalous (site-specific)
+damage need their own references; specific damage is not captured by k.
+
+**Checked by:** a later pass of the reference crystal, held out of the fit, predicted within
+its error; then a second crystal of the same kind, whose decay is predicted from the first
+crystal's k within 30% (to be confirmed once the spread between crystals is seen).
+
+**Open:** how a "kind of sample" is named (the user's label, the protein's sequence, or
+the project); whether the beamline records the beam intensity through a collection; how
+much k varies between crystals of one kind.
+
 ## Validation
 
 Each stage is checked against RAPD 2's recorded BEST strategies. BEST is a yardstick, not
@@ -300,6 +355,7 @@ Its summary is a new `characterise/1` in rapd3's contract.
 | M7 | Kappa | Kappa and phi choice, and second sweeps, within the goniometer's limits |
 | M8 | rapd3 integration | Wrappers, `characterise` pipeline and summary |
 | M9 | Validation campaign | Thresholds met, and a test at the beamline on standard crystals |
+| M10 | Radiation sensitivity (after M5) | Reference-collection protocol agreed; `sensitivity` fits k and a with errors on a multi-pass collection; a held-out pass predicted within its error; stage 3 uses a reference's budget when there is one |
 
 ## Risks
 
@@ -307,7 +363,8 @@ Its summary is a new `characterise/1` in rapd3's contract.
   calibration matters most.
 - **Single 1° frames** may not give usable partialities or mosaicity; M2 decides.
 - **Old snapshot images** may be gone, leaving Tier B thin.
-- **Damage coefficients** in the literature disagree by about a factor of 3.
+- **Damage coefficients** in the literature disagree by about a factor of 3; measured
+  references (M10) are the answer, but only for kinds of sample that have one.
 - **Pseudo-symmetry** can mislead the `likely` policy; `safe` sets the range for that
   reason.
 - **The rapd3 time budget:** the strategy's share should stay under about 5 s.
@@ -315,11 +372,14 @@ Its summary is a new `characterise/1` in rapd3's contract.
 ## Open questions
 
 1. Which ⟨J⟩ curve: decide on the benchmark.
-2. Dose limits for native, anomalous and room-temperature data.
+2. Dose limits for native, anomalous and room-temperature data, until references (M10)
+   replace them.
 3. Whether the controls will change the snapshot pair to two wedges 90° apart, ideally in
    fine frames.
 4. The exact stream-data fields for flux, beam size and crystal size.
 5. The mini-kappa's limits and shadow, for the kappa search.
+6. For M10: how a kind of sample is named, whether the beam intensity is recorded through a
+   collection, and how a reference collection is requested at the beamline.
 
 ## References
 
