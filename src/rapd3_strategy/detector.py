@@ -12,10 +12,14 @@ import numpy as np
 from .model import Panel
 
 MODULE_LAYOUTS: dict[tuple[int, int], tuple[int, int, int, int]] = {
-    (4148, 4362): (1028, 12, 512, 38),  # EIGER2 / EIGER 16M
-    (3108, 3262): (1028, 12, 512, 38),  # EIGER2 / EIGER 9M
-    (2068, 2162): (1028, 12, 512, 38),  # EIGER2 / EIGER 4M
-    (1028, 1062): (1028, 12, 512, 38),  # EIGER2 / EIGER 1M
+    (4148, 4362): (1028, 12, 512, 38),  # EIGER2 16M
+    (3108, 3262): (1028, 12, 512, 38),  # EIGER2 9M
+    (2068, 2162): (1028, 12, 512, 38),  # EIGER2 4M
+    (1028, 1062): (1028, 12, 512, 38),  # EIGER2 1M
+    (4150, 4371): (1030, 10, 514, 37),  # EIGER 16M (first generation)
+    (3110, 3269): (1030, 10, 514, 37),  # EIGER 9M
+    (2070, 2167): (1030, 10, 514, 37),  # EIGER 4M
+    (1030, 1065): (1030, 10, 514, 37),  # EIGER 1M
     (2463, 2527): (487, 7, 195, 17),  # PILATUS 6M
     (1475, 1679): (487, 7, 195, 17),  # PILATUS 2M
 }
@@ -46,6 +50,13 @@ def in_module(panel: Panel, u_mm: np.ndarray, v_mm: np.ndarray, margin_px: float
         & (x <= panel.image_px[0])
         & (y <= panel.image_px[1])
     )
+
+
+def layout_fits(image_px: tuple[int, int], layout: tuple[int, int, int, int]) -> bool:
+    """Whether a whole number of modules and gaps makes up the image."""
+    mf, gf, ms, gs = layout
+    w, h = image_px
+    return (w + gf) % (mf + gf) == 0 and (h + gs) % (ms + gs) == 0
 
 
 def module_fraction(panel: Panel) -> float:
