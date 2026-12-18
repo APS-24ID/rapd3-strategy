@@ -202,6 +202,27 @@ Proposed thresholds, to be tuned after the first run:
 Start angles are not compared with BEST's: many are equivalent, and RAPD 2's angles are in
 another frame.
 
+## How RAPD 2 used BEST (read 2026-12-18)
+
+RAPD 2's index pipeline runs BEST twice for each snapshot, native and anomalous (`-a`),
+on BEST's own files exported from the indexing. What matters for the benchmark:
+
+- **Options:** complexity `-e none` and crystal shape `-sh 2.0` by default; the aimed
+  resolution `-r` and multiplicity `-R` when the user set them; the snapshot's
+  transmission `-Trans`; site minimums for oscillation width `-w` and exposure `-M`;
+  distance limits `-DIS_MIN` and `-DIS_MAX`; and for EIGER and Pilatus detectors
+  `-low never` and radiation susceptibility `-su 1.0`.
+- **Dose rate:** given as `-GpS`, in Gy per second, from RADDOSE version 2 (not
+  RADDOSE-3D), computed from the site's flux and beam size. When RADDOSE failed or the site
+  lacked those values, RAPD 2 passed a placeholder of 100,000 Gy/s (500,001 for ribosome
+  crystals). Exposure, transmission and dose in those strategies rest on the placeholder,
+  so the export must record whether RADDOSE succeeded, and only those that did are
+  compared on exposure and dose.
+- **Second runs:** `-p` with an earlier strategy when BEST was rerun.
+- **Fallback:** Mosflm's strategy when BEST was missing.
+- **Mini-kappa:** XOalign ran when the image header gave mini-kappa angles, to propose
+  kappa and phi settings that align crystal axes. This is the starting point for M7.
+
 ## Interfaces
 
 | Command | Purpose |
@@ -250,7 +271,7 @@ Its summary is a new `characterise/1` in rapd3's contract.
 
 | # | Milestone | Done when |
 | --- | --- | --- |
-| M0 | Publish | Repo public with CI green; geometry JSON carries its schema id; RAPD 2's BEST use read |
+| M0 | Publish | Repo public with CI green (done); geometry JSON carries its schema id; RAPD 2's BEST use read (done) |
 | M1 | Stage 1 hardening | Gaps, ζ cut, d-max, sampling, both wedges, policy, multiplicity and `--evaluate`; under 1 s for any cell |
 | M2 | Input spike | 1° and 2° wedges integrated by DIALS and mxi; `.refl` reader works on both; partiality handling decided |
 | M3 | Stage 2 | Synthetic recovery and self-check tests pass; insulin snapshot resolution within 0.15 Å of the full reduction |
