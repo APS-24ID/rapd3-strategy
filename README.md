@@ -23,7 +23,8 @@ needs only Python, [numpy](https://numpy.org) and [gemmi](https://gemmi.readthed
    wanted I/σ(I) within a dose limit, with the dose from
    [RADDOSE-3D](https://github.com/GarmanGroup/RADDOSE-3D).
 
-Each stage is checked against the strategies RAPD 2 recorded from BEST at NE-CAT.
+Each stage is checked against the strategies RAPD 2 recorded from BEST at NE-CAT. The
+full plan, with decisions taken so far, is in [docs/plan.md](docs/plan.md).
 
 ## Install and run
 
@@ -90,7 +91,8 @@ less rotation the higher symmetry would need, and `--assume` collects for it.
 
 ## Example: insulin
 
-Cubic insulin (I2₁3, a = 78 Å) on an EIGER2 16M, indexed by DIALS from two 1° wedges 90°
+Cubic insulin (I2₁3, a = 78 Å), measured on an EIGER2 16M at Diamond Light Source
+beamline I04, indexed by DIALS from two 1° wedges 90°
 apart, at 2.0 Å, target 99%:
 
 | Symmetry | Point group | Native: range for 99% | Anomalous: range for 99% |

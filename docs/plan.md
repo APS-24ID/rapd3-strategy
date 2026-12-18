@@ -1,0 +1,298 @@
+# Plan for rapd3-strategy
+
+Status: written 2026-12-18. Stage 1 (geometry) is built; everything else here is planned.
+Facts not yet confirmed are marked *(unverified)*.
+
+## Decisions so far (2026-12-18)
+
+| Question | Decision |
+| --- | --- |
+| Publish the repo | Yes: public on GitHub now, on PyPI later |
+| Read RAPD 2's BEST plugin, export its recorded strategies | Yes |
+| Java and RADDOSE-3D on the snapshot workers | Yes |
+| Which open protein intensity curve to use | Open: compare both (below) and decide on the benchmark |
+| Symmetry policy | Plan the range for the safe symmetry, pick the start for the likely one (below) |
+| Snapshot pair 90° apart | Uncertain: the program must handle consecutive frames well |
+| Flux, beam and crystal size | Given at firing time, in the stream data |
+| Default dose limits | Open: start from the literature values below, calibrate on NE-CAT data |
+| Mini-kappa | In routine use: kappa strategies are in scope |
+| Insulin test data | May be redistributed |
+
+## Principles
+
+- **Calibrate, don't compute from first principles.** The snapshot gives an intensity scale
+  and a B factor at a known exposure, transmission and oscillation. Every prediction
+  rescales that by photons per degree. Absolute flux matters only for dose.
+- **Dose is the budget.** With a photon-counting detector there is no read noise, so
+  spreading a fixed dose over more rotation costs time, not merged signal (Holton &
+  Frankel 2010; Mueller et al. 2012). Collecting for the safe symmetry costs seconds, not
+  data quality.
+- **Order of work:** resolution, then distance, then geometry at that distance, then
+  exposure, then one more pass if the dose limit lowered the resolution.
+- **Small core.** numpy, gemmi and msgpack; everything else is read from files. No DIALS,
+  mxi or Java import.
+
+## Stage 1: geometry, follow-ups
+
+| Item | What to build |
+| --- | --- |
+| Module gaps | The `.expt` carries no mask; gaps are 6.9% of an EIGER2 16M. A table of module layouts keyed by image size, or the pixel mask from the NXmx master file (optional extra). Erode modules by a spot-sized margin. Add `--d-max` for the beamstop. |
+| Reflections near the axis | `--min-zeta 0.05`, the cut DIALS and mxi use. |
+| Partiality at range ends | Count a reflection when at least 60% of its rocking width is inside the range (as mxi's `--least-measured 0.6`). |
+| Speed | Now 1.5–2.5 s for insulin at 2 Å, growing with cell volume. Sample about 30,000 unique reflections with a fixed seed, stratified by resolution; keep `--exact` for the DIALS test. Target under 1 s for any cell. |
+| Both wedges | Read every experiment. The two insulin wedges were refined separately and differ by 1.8° in orientation and 3° in beam direction: refine narrow wedges together with beam and detector fixed. Report the orientation spread; average if within 0.5°, else warn. |
+| Distance | Evaluate the detector at the header distance or `--distance`, not only as refined. |
+| Outputs for stage 3 | Multiplicity against range, completeness by resolution shell, anomalous completeness counted as pairs, and `--evaluate START RANGE` for a given plan. |
+| Kappa | In scope (mini-kappa in routine use). Search kappa and phi settings that bring a symmetry axis near the spindle or shorten the range, with goniometer limits and a shadow model as site parameters; also second sweeps at another kappa for anomalous data. |
+| Top-up | Later: plan a further sweep from a run already collected (`--have START:RANGE`). |
+
+### Symmetry policy
+
+mxi leaves the lattice in P1 until it has integrated data, and DIALS can recommend too
+low a symmetry from narrow wedges, so the program decides from evidence:
+
+- the space group from the project record, when known;
+- the metric fit of each candidate, as a number;
+- agreement of intensities related by each symmetry operator (pairs and CC, from stage 2):
+  supported, contradicted or untested;
+- the wedge layout: separated (at least 30° apart), consecutive, or single.
+
+Policies: `given` (the known space group), `likely` (the lowest point group of the
+metric symmetry when the fit is tight) and `safe` (the lower of indexed and likely).
+**Default (decided):** plan the range for `safe`, choose the start that completes `likely`
+soonest, and report where each candidate becomes complete so collection can stop early.
+With consecutive frames, mark confidence low and plan at least 180° unless the space group
+is given.
+
+## Stage 2: resolution and detector distance
+
+**Input.** Summation intensities (`intensity.sum.value` and variance), not profile-fitted:
+one or two frames give too few reference profiles. Read them from the DIALS `.refl`
+format (msgpack), which both `dials.integrate` and `mxi integrate` write. mxi is the main
+producer in rapd3, DIALS the cross-check. Columns: Miller index, d, intensity and variance,
+background mean, foreground pixel count, partiality, LP, ζ, position, experiment.
+
+A spike comes first: can either program give usable partialities and mosaicity from one
+or two 1° frames?
+
+**Model** (after Popov & Bourenkov 2003; Bourenkov & Popov 2006):
+
+- ⟨I⟩(s) = K · LP · ⟨J⟩(s) · exp(−2Bs²), with s = 1/(2d) and ⟨J⟩ an average protein
+  intensity curve.
+- Fit ln K and B by weighted least squares over at least 10 equal-count shells, using
+  reflections with partiality ≥ 0.99, or I/p for p ≥ 0.5 with inflated variance.
+- Use ⟨J⟩ out to about 12 Å, so low-resolution crystals fit, and leave out ice-ring
+  shells.
+- Report the covariance and carry it to an interval on the resolution.
+- No anisotropic fit from one wedge; say so.
+
+**The ⟨J⟩ curve (open).** Two open curves ship with cctbx (in CCP4 9, BSD-style licence):
+Zwart's `gamma_protein` coefficients in `mmtbx/scaling/absolute_scaling.py`, and a
+tabulated curve in `cctbx/maptbx/prepare_map_for_docking.py`. Port both with attribution,
+and choose on the benchmark.
+
+**Noise.** σ²(I) = I + n_fg·b·(1 + n_fg/n_bg) + (k·I)², with b the background per pixel
+from the integrated reflections, binned by 2θ, and k = 1/ISa as a site parameter
+(Diederichs 2010). Background per pixel scales with photons per frame and with (D₀/D)² at
+fixed 2θ. Each run checks itself: predicted against observed I/σ per shell on the snapshot.
+
+**Resolution.** Report three limits:
+
+- the snapshot's own (observed ⟨I/σ⟩ = 1);
+- the predicted limit at merged ⟨I/σ⟩ = 2 (BEST's convention);
+- the predicted limit at CC½ = 0.3, the cut the reduction uses (the conversion from I/σ is
+  approximate).
+
+If the fit is extrapolated beyond the detector edge, say so. With too few integrated
+reflections, fall back to the falloff of spot counts and say `basis: spots`.
+
+**Distance.** All limits come from a site file.
+
+- Put the target resolution on the nearest detector edge, with a margin.
+- Clamp to the distance limits.
+- Keep spots apart: D ≥ a_max · (spot size + margin) / λ.
+- Check the beamstop shadow.
+- Prefer the longest distance that holds the target, since background per pixel falls
+  as 1/D².
+- Report which constraint set the answer.
+
+## Stage 3: dose, exposure and the plan
+
+**Flux, beam and crystal (decided).** Flux at the sample, beam size and profile, and
+crystal size come from the stream data at firing time. A site file supplies only defaults
+for tests and for missing values. Without flux, no dose is reported and the plan says so.
+
+**I/σ against photons.** For photons per degree g relative to the snapshot:
+
+- Signal per observation: g · K · LP · ⟨J⟩ · exp(−2Bs²).
+- Background: per pixel, times foreground pixels, times the frames the reflection spans
+  (about rocking width / Δφ + 1). This is why wide frames lose (Pflugrath 1999).
+- Merged ⟨I/σ⟩ ≈ per observation × √multiplicity, with multiplicity per shell from
+  stage 1, averaged over the Wilson distribution.
+- Damage is a decay averaged over the dose history, with two pluggable models:
+  - B rising with dose, about 1 Å² per MGy (Kmetko et al. 2006; Bourenkov & Popov 2010);
+  - a half-dose proportional to resolution, about 10 MGy per Å (Howells et al. 2009;
+    Holton & Frankel 2010).
+
+  They differ by about a factor of 3 at 2 Å, so the coefficient is a site parameter
+  calibrated on NE-CAT data.
+
+**Dose.** RADDOSE-3D (Zeldin, Gerstel & Garman 2013; Bury et al. 2018):
+
+- Write an input with crystal, beam and wedge blocks, run the jar, and read its summary.
+  Keywords, flags and output columns are to be confirmed against its user guide.
+- Run it once at unit exposure: dose is linear in photons, so the optimiser scales it.
+- Report the average diffraction-weighted dose, with the maximum alongside.
+- It is AGPL and runs as a separate program; it is never bundled in this MIT package.
+- A closed-form fallback (marked `source: analytic`) covers a missing Java or a timeout.
+
+**Dose limits (open).** Starting values, to be confirmed and calibrated:
+
+| Case | Starting value | Basis |
+| --- | --- | --- |
+| Native, 100 K | min(30 MGy, 10 MGy × d in Å) | Owen et al. 2006; Howells et al. 2009 |
+| Anomalous | about 5 MGy | specific damage comes before global; uncertain |
+| Room temperature | well under 1 MGy | *(unverified)* |
+
+**Optimisation**, in order:
+
+1. **Oscillation:** about half the mosaicity (Mueller et al. 2012). Cap it so spots don't
+   overlap (Dauter 1999), and floor it by frame rate and goniometer speed.
+2. **Total range:** the larger of the safe-symmetry range plus a margin, and the range for
+   the multiplicity aim. Native aim: multiplicity ≥ 3.5. Anomalous aim: 360° or more,
+   with pair completeness ≥ 98%.
+3. **Dose to spend:** the smaller of the limit and the dose that reaches the aimed I/σ at
+   the aimed resolution. If the limit binds, solve for the resolution it allows and redo
+   the distance once.
+4. **Exposure and transmission:** the fastest exposure the hardware allows, attenuated to
+   fit. Respect the count-rate cap, and keep frames strong enough to refine.
+
+The output is a native plan and an anomalous plan, each saying what limited it.
+
+## Validation
+
+Each stage is checked against RAPD 2's recorded BEST strategies. BEST is a yardstick, not
+the truth: the real test is a snapshot followed by a full data set.
+
+| Tier | Contents | Size | Tests |
+| --- | --- | --- | --- |
+| A | recorded strategies only | about 500 | resolution, distance and dose against BEST |
+| B | the snapshots, re-indexed | 100–200 | geometry and exposure against BEST, same input |
+| C | snapshot plus a full run, reduced | 50–100 | predictions against what was achieved |
+
+The benchmark set, its paths and the export script stay in NE-CAT's private site
+configuration; only aggregate results are published here. A first Tier C case already
+exists: the insulin set the fixtures come from.
+
+Proposed thresholds, to be tuned after the first run:
+
+| Stage | Metric | Threshold |
+| --- | --- | --- |
+| 1 | sampled against exact completeness | within 0.3% |
+| 1 | predicted against achieved completeness for the planned range | within 1% in 95% of cases |
+| 1 | our minimal range against BEST's | no more than BEST's + 5° in 90% of cases |
+| 2 | B and resolution recovered from simulated data | ±2 Å², ±0.05 Å |
+| 2 | predicted against achieved resolution (Tier C) | median within 0.15 Å, 90% within 0.3 Å |
+| 2 | resolution and distance against BEST | within 0.2 Å, and 10% or 15 mm, in 80% of cases |
+| 3 | RADDOSE-3D's own example | reproduced |
+| 3 | analytic dose against RADDOSE-3D | within 25% |
+| 3 | predicted against achieved outer-shell I/σ (Tier C) | ratio 0.75–1.33 in 80% of cases |
+| 3 | dose and hardware limits | never exceeded (property test) |
+
+Start angles are not compared with BEST's: many are equivalent, and RAPD 2's angles are in
+another frame.
+
+## Interfaces
+
+| Command | Purpose |
+| --- | --- |
+| `geometry` | exists; gains the stage 1 options above, `--space-group`, `--policy`, `--evaluate` |
+| `resolution` | `.expt` + `.refl` → fit, shells, resolution, distance |
+| `dose` | write, run or read RADDOSE-3D → dose rate |
+| `exposure` | geometry and resolution JSON + beam and crystal → plans |
+| `plan` | all stages in one run |
+| `schema` | print the JSON Schemas |
+
+- All commands take `--site FILE.toml` for beamline limits. This repo holds only an example
+  with invented values.
+- Every JSON output carries `"schema": "rapd3-strategy/<stage>/<n>"`, the version, inputs,
+  settings and warnings.
+- Adding an optional field keeps the schema number; any other change bumps it.
+- Output is deterministic (fixed seeds, no timestamps).
+- Exit codes: 0 for a plan, 3 for "no strategy possible" (with the reason), 2 for usage,
+  1 for failure.
+
+**In rapd3.** rapd3 calls rapd3-strategy as a separate program through a wrapper, as for
+every program it runs. RADDOSE-3D gets its own wrapper, so rapd3 knows which workers have
+Java. A `characterise` pipeline runs on a completed snapshot:
+
+1. mxi index and refine;
+2. `geometry` at a provisional resolution, sent at once as progress;
+3. mxi integrate;
+4. `resolution`, the dose, then `exposure`.
+
+Its summary is a new `characterise/1` in rapd3's contract.
+
+## Dependencies and CI
+
+- **Core:** numpy, gemmi and msgpack.
+- **Optional extra:** h5py and hdf5plugin, for masks and mxi's own files.
+- **RADDOSE-3D:** found through `--raddose3d-jar` or an environment variable; its version
+  is pinned and recorded.
+- **CI:** the present matrix, plus:
+  - schema validation of every output;
+  - small `.refl` fixtures from DIALS and mxi;
+  - a stand-in `java` with a recorded RADDOSE-3D summary;
+  - one optional job with real Java;
+  - the private benchmark on NE-CAT's own runner.
+
+## Milestones
+
+| # | Milestone | Done when |
+| --- | --- | --- |
+| M0 | Publish | Repo public with CI green; geometry JSON carries its schema id; RAPD 2's BEST use read |
+| M1 | Stage 1 hardening | Gaps, ζ cut, d-max, sampling, both wedges, policy, multiplicity and `--evaluate`; under 1 s for any cell |
+| M2 | Input spike | 1° and 2° wedges integrated by DIALS and mxi; `.refl` reader works on both; partiality handling decided |
+| M3 | Stage 2 | Synthetic recovery and self-check tests pass; insulin snapshot resolution within 0.15 Å of the full reduction |
+| M4 | Benchmark v1 (alongside M1–M3) | Tiers A–C frozen, privately held; the harness writes a report |
+| M5 | Dose | RADDOSE-3D example reproduced; fallback within 25% |
+| M6 | Exposure and `plan` | Native and anomalous plans; limits never exceeded; a full run under 5 s |
+| M7 | Kappa | Kappa and phi choice, and second sweeps, within the goniometer's limits |
+| M8 | rapd3 integration | Wrappers, `characterise` pipeline and summary |
+| M9 | Validation campaign | Thresholds met, and a test at the beamline on standard crystals |
+
+## Risks
+
+- **Flux:** the dose is proportional to it, and it comes from the stream data, so its
+  calibration matters most.
+- **Single 1° frames** may not give usable partialities or mosaicity; M2 decides.
+- **Old snapshot images** may be gone, leaving Tier B thin.
+- **Damage coefficients** in the literature disagree by about a factor of 3.
+- **Pseudo-symmetry** can mislead the `likely` policy; `safe` sets the range for that
+  reason.
+- **The rapd3 time budget:** the strategy's share should stay under about 5 s.
+
+## Open questions
+
+1. Which ⟨J⟩ curve: decide on the benchmark.
+2. Dose limits for native, anomalous and room-temperature data.
+3. Whether the controls will change the snapshot pair to two wedges 90° apart, ideally in
+   fine frames.
+4. The exact stream-data fields for flux, beam size and crystal size.
+5. The mini-kappa's limits and shadow, for the kappa search.
+
+## References
+
+- Bourenkov & Popov (2006) Acta Cryst. D62, 58–64.
+- Bourenkov & Popov (2010) Acta Cryst. D66, 409–419.
+- Bury et al. (2018) Protein Sci. 27, 217–228.
+- Dauter (1999) Acta Cryst. D55, 1703–1717.
+- Diederichs (2010) Acta Cryst. D66, 733–740.
+- Holton & Frankel (2010) Acta Cryst. D66, 393–408.
+- Howells et al. (2009) J. Electron Spectrosc. 170, 4–12.
+- Kmetko et al. (2006) Acta Cryst. D62, 1030–1038.
+- Mueller, Wang & Schulze-Briese (2012) Acta Cryst. D68, 42–56.
+- Owen, Rudiño-Piñera & Garman (2006) PNAS 103, 4912–4917.
+- Pflugrath (1999) Acta Cryst. D55, 1718–1725.
+- Popov & Bourenkov (2003) Acta Cryst. D59, 1145–1153.
+- Zeldin, Gerstel & Garman (2013) J. Appl. Cryst. 46, 1225–1230.
