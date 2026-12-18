@@ -9,7 +9,8 @@
    "goniometer": 0,
    "scan": 0,
    "crystal": 0,
-   "imageset": 0
+   "imageset": 0,
+   "profile": 0
   },
   {
    "__id__": "Experiment",
@@ -19,7 +20,8 @@
    "goniometer": 1,
    "scan": 1,
    "crystal": 1,
-   "imageset": 1
+   "imageset": 1,
+   "profile": 1
   }
  ],
  "imageset": [
@@ -512,6 +514,20 @@
     -49.65291619467614
    ],
    "space_group_hall_symbol": " I 2 2 3"
+  }
+ ],
+ "profile": [
+  {
+   "__id__": "gaussian_rs",
+   "n_sigma": 3.0,
+   "sigma_b": 0.029237403309326032,
+   "sigma_m": 0.08850894255032529
+  },
+  {
+   "__id__": "gaussian_rs",
+   "n_sigma": 3.0,
+   "sigma_b": 0.030649854200427002,
+   "sigma_m": 0.07774606297134011
   }
  ]
 }

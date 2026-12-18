@@ -3,50 +3,109 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from statistics import NormalDist
 
 import numpy as np
 
+from .detector import in_module
 from .model import Model
 from .symmetry import Lattice
 
 
-def lattice_points(lattice: Lattice, d_min: float, margin: float = 0.05):
-    """Primitive Miller indices (n, 3), without 000, out to a little beyond ``d_min``.
+def lattice_points(lattice: Lattice, d_min: float, margin: float = 0.05, d_max: float = 0.0):
+    """Primitive Miller indices (n, 3), without 000, from ``d_max`` (0: no limit) out to a
+    little beyond ``d_min``.
 
     The margin (relative, in 1/d) makes sure every symmetry mate of a reflection inside
-    ``d_min`` is in the list, even when the cell only nearly has the symmetry or a mate
-    falls on the other side of ``d_min`` by rounding. Returns the indices and 1/d**2.
+    the range is in the list, even when the cell only nearly has the symmetry or a mate
+    falls on the other side of a limit by rounding. Returns the indices and 1/d**2.
     """
     limit = (1.0 + margin) / d_min
+    low = (1.0 - margin) / d_max if d_max > 0 else 0.0
     lengths = np.linalg.norm(lattice.primitive, axis=1)
     hmax = np.floor(lengths * limit).astype(int)
-    grids = np.meshgrid(*(np.arange(-m, m + 1) for m in hmax), indexing="ij")
-    hkl = np.stack([g.ravel() for g in grids], axis=1)
-    r = hkl @ lattice.reciprocal.T
-    s2 = np.einsum("ij,ij->i", r, r)
-    keep = (s2 <= limit**2) & (s2 > 0)
-    return hkl[keep], s2[keep]
+    kk, ll = np.meshgrid(
+        np.arange(-hmax[1], hmax[1] + 1), np.arange(-hmax[2], hmax[2] + 1), indexing="ij"
+    )
+    kk, ll = kk.ravel(), ll.ravel()
+    parts, s2s = [], []
+    for h in range(-hmax[0], hmax[0] + 1):
+        hkl = np.stack([np.full_like(kk, h), kk, ll], axis=1)
+        r = hkl @ lattice.reciprocal.T
+        s2 = np.einsum("ij,ij->i", r, r)
+        keep = (s2 <= limit**2) & (s2 > max(low**2, 0.0)) & (s2 > 0)
+        parts.append(hkl[keep])
+        s2s.append(s2[keep])
+    return np.concatenate(parts), np.concatenate(s2s)
+
+
+@dataclass(frozen=True)
+class Recording:
+    """What counts as a recorded reflection.
+
+    - ``ideal_detector``: every diffracted beam is recorded, wherever it goes;
+    - ``gaps``: beams falling in the gaps between detector modules, or within
+      ``gap_margin_px`` of a module's edge, are lost;
+    - ``min_zeta``: reflections passing the Ewald sphere nearly along the rotation axis
+      (|zeta| below this) are lost. Off by default: mxi's reductions keep them (1.4% of
+      the insulin observations to 2 Å have |zeta| < 0.05), although its integration
+      option of that name suggests otherwise;
+    - ``least_measured``: a reflection counts in a range only when at least this fraction
+      of its rocking curve (Gaussian, sigma ``sigma_m``/|zeta| degrees) is inside it.
+    """
+
+    ideal_detector: bool = False
+    gaps: bool = True
+    gap_margin_px: float = 2.0
+    min_zeta: float = 0.0
+    sigma_m: float = 0.1
+    least_measured: float = 0.6
+
+    @classmethod
+    def ideal(cls) -> Recording:
+        return cls(ideal_detector=True, gaps=False, min_zeta=0.0, least_measured=0.5)
+
+    @property
+    def edge_sigmas(self) -> float:
+        """How far inside a range, in sigmas of its rocking curve, a centroid must be."""
+        if self.least_measured <= 0.5:
+            return 0.0
+        return NormalDist().inv_cdf(min(self.least_measured, 0.9999))
 
 
 @dataclass(frozen=True)
 class Observations:
-    """Each recorded reflection: its row in the lattice-point list and its angle."""
+    """Each recording of a reflection: its row in the list of reflections, its angle, and
+    how far inside a range its centroid must be to count (degrees)."""
 
-    index: np.ndarray  # into the list of lattice points
+    index: np.ndarray
     phi: np.ndarray  # degrees, 0 <= phi < 360
+    margin: np.ndarray
 
 
-def _hits_detector(model: Model, s1: np.ndarray) -> np.ndarray:
+def _hits_detector(model: Model, s1: np.ndarray, rec: Recording) -> np.ndarray:
     hit = np.zeros(len(s1), dtype=bool)
     for p in model.panels:
-        n = np.cross(p.fast, p.slow)
+        n = p.normal
         denom = s1 @ n
         with np.errstate(divide="ignore", invalid="ignore"):
             t = (p.origin @ n) / denom
             pts = t[:, None] * s1 - p.origin
         u, v = pts @ p.fast, pts @ p.slow
-        hit |= (t > 0) & (u >= 0) & (u <= p.size_mm[0]) & (v >= 0) & (v <= p.size_mm[1])
+        on = (t > 0) & (u >= 0) & (u <= p.size_mm[0]) & (v >= 0) & (v <= p.size_mm[1])
+        if rec.gaps and on.any():
+            on[on] = in_module(p, u[on], v[on], rec.gap_margin_px)
+        hit |= on
     return hit
+
+
+def zeta(model: Model, s1: np.ndarray) -> np.ndarray:
+    """DIALS's zeta: the sine of the angle at which each reflection crosses the sphere,
+    seen along the rotation axis; small near the axis."""
+    m2 = model.setting_rotation @ model.axis
+    s0 = model.s0
+    c = np.cross(s1, s0) @ m2
+    return c / (np.linalg.norm(s1, axis=1) * np.linalg.norm(s0))
 
 
 def rotation_angles(model: Model, lattice: Lattice, hkl: np.ndarray) -> np.ndarray:
@@ -78,23 +137,27 @@ def diffracted_beams(model: Model, lattice: Lattice, hkl: np.ndarray, phi: np.nd
 
 
 def observations(
-    model: Model, lattice: Lattice, hkl: np.ndarray, ideal_detector: bool = False
+    model: Model, lattice: Lattice, hkl: np.ndarray, rec: Recording | None = None
 ) -> Observations:
-    """Every recording of every reflection in a full turn of the scanning axis.
-
-    With ``ideal_detector`` every diffracted beam counts; otherwise only those that meet
-    a detector panel (gaps between modules inside a panel are not modelled).
-    """
+    """Every recording of every reflection in a full turn of the scanning axis."""
+    rec = rec or Recording()
     phis = rotation_angles(model, lattice, hkl)
     idx = np.repeat(np.arange(len(hkl)), 2)
     phi = phis.ravel()
     ok = ~np.isnan(phi)
     idx, phi = idx[ok], phi[ok]
-    if not ideal_detector:
-        s1 = diffracted_beams(model, lattice, hkl[idx], phi)
-        hit = _hits_detector(model, s1)
-        idx, phi = idx[hit], phi[hit]
-    return Observations(idx, phi)
+    s1 = diffracted_beams(model, lattice, hkl[idx], phi)
+    z = np.abs(zeta(model, s1))
+    keep = z >= rec.min_zeta
+    if not rec.ideal_detector:
+        keep &= _hits_detector(model, s1, rec)
+    idx, phi, z = idx[keep], phi[keep], z[keep]
+    if rec.edge_sigmas > 0:
+        with np.errstate(divide="ignore"):
+            margin = np.minimum(rec.edge_sigmas * rec.sigma_m / z, 180.0)
+    else:
+        margin = np.zeros_like(phi)
+    return Observations(idx, phi, margin)
 
 
 def detector_resolution(model: Model, samples: int = 64) -> tuple[float, float]:

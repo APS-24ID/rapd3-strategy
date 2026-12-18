@@ -14,8 +14,9 @@ the smallest total rotation for a complete native data set, from the right start
 import numpy as np
 import pytest
 
-from rapd3_strategy.geometry import geometry
+from rapd3_strategy.geometry import Settings, geometry
 from rapd3_strategy.model import model_from_cell, rotation
+from rapd3_strategy.predict import Recording
 
 RANDOM = rotation([0.3, -0.5, 0.8], 37.0)
 B_ON_SPINDLE = rotation([0, 0, 1], -90.0)  # b, along y, turned onto x
@@ -24,9 +25,9 @@ C_ON_SPINDLE = rotation([0, 1, 0], 90.0)  # c, along z, turned onto x
 D_MIN = 3.0
 
 
-def _indexed(model):
-    result = geometry(model, D_MIN, ideal_detector=True, step=2.0)
-    return next(r for r in result.results if r.candidate.name == "indexed")
+def _indexed(model, **kw):
+    settings = Settings(d_min=D_MIN, recording=Recording.ideal(), step=2.0, policy="likely", **kw)
+    return geometry(model, settings).role("indexed")
 
 
 def _range_to_full(sweep, start_index):
@@ -94,8 +95,7 @@ def test_anomalous_p1_needs_more_than_native():
 
 def test_blind_region_keeps_full_turn_below_target():
     model = model_from_cell((50, 60, 70, 80, 95, 105), "P 1", RANDOM)
-    result = geometry(model, D_MIN, target=0.995, ideal_detector=True, step=2.0)
-    s = result.results[0].native
+    s = _indexed(model, target=0.995).native
     assert 0.98 < s.max_completeness < 0.995
     assert not s.target_reached
     assert s.effective_target == pytest.approx(0.995 * s.max_completeness)

@@ -13,7 +13,7 @@ and ``R`` a right-handed rotation about the scanning axis.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import gemmi
@@ -31,12 +31,22 @@ def rotation(axis, angle_deg: float) -> np.ndarray:
 
 @dataclass(frozen=True)
 class Panel:
-    """A flat detector panel: its corner, unit fast and slow axes (lab frame), size in mm."""
+    """A flat detector panel: its corner, unit fast and slow axes (lab frame), size in mm.
+
+    ``pixel_mm`` and ``image_px`` (fast, slow) are known for panels read from a file; they
+    locate the gaps between detector modules.
+    """
 
     origin: np.ndarray
     fast: np.ndarray
     slow: np.ndarray
     size_mm: tuple[float, float]
+    pixel_mm: tuple[float, float] | None = None
+    image_px: tuple[int, int] | None = None
+
+    @property
+    def normal(self) -> np.ndarray:
+        return np.cross(self.fast, self.slow)
 
 
 @dataclass(frozen=True)
@@ -53,6 +63,27 @@ class Model:
     panels: tuple[Panel, ...]
     scan_start: float = 0.0  # degrees: where the snapshot started
     scan_width: float = 0.0  # degrees covered by the snapshot
+    sigma_m: float | None = None  # degrees: DIALS's mosaicity, when the file has a profile
+
+    @property
+    def distance(self) -> float:
+        """Distance (mm) from the sample to the plane of the first panel."""
+        p = self.panels[0]
+        return float(abs(p.origin @ p.normal))
+
+    def with_distance(self, distance: float) -> Model:
+        """The same model with the detector moved along its normal to ``distance`` mm."""
+        p0 = self.panels[0]
+        n = p0.normal if p0.origin @ p0.normal > 0 else -p0.normal
+        shift = (distance - self.distance) * n
+        panels = tuple(replace(p, origin=p.origin + shift) for p in self.panels)
+        return replace(self, panels=panels)
+
+    @property
+    def orientation(self) -> np.ndarray:
+        """The rotation part of the real-space matrix (polar decomposition)."""
+        u, _, vt = np.linalg.svd(self.real_space.T)
+        return u @ vt
 
     @property
     def reciprocal(self) -> np.ndarray:
@@ -120,11 +151,7 @@ def _panels(det: dict) -> tuple[Panel, ...]:
             if "panel" in child:
                 p = raw[child["panel"]]
                 o, f, s, _ = to_lab(here, p)
-                size = (
-                    p["image_size"][0] * p["pixel_size"][0],
-                    p["image_size"][1] * p["pixel_size"][1],
-                )
-                out.append(Panel(o, f, s, size))
+                out.append(_panel(p, o, f, s))
             else:
                 walk(child, here)
 
@@ -133,17 +160,28 @@ def _panels(det: dict) -> tuple[Panel, ...]:
     else:
         for p in raw:
             o, f, s, _ = frame(p)
-            size = (
-                p["image_size"][0] * p["pixel_size"][0],
-                p["image_size"][1] * p["pixel_size"][1],
-            )
-            out.append(Panel(o, f, s, size))
+            out.append(_panel(p, o, f, s))
     return tuple(out)
+
+
+def _panel(p: dict, origin, fast, slow) -> Panel:
+    px = (float(p["pixel_size"][0]), float(p["pixel_size"][1]))
+    image = (int(p["image_size"][0]), int(p["image_size"][1]))
+    return Panel(origin, fast, slow, (image[0] * px[0], image[1] * px[1]), px, image)
 
 
 def read_expt(path: str | Path, experiment: int = 0) -> Model:
     """Read one experiment of a DIALS experiment list (``.expt``, JSON)."""
+    return _experiment(json.loads(Path(path).read_text()), experiment)
+
+
+def read_experiments(path: str | Path) -> list[Model]:
+    """Read every experiment of a DIALS experiment list (one per wedge)."""
     doc = json.loads(Path(path).read_text())
+    return [_experiment(doc, i) for i in range(len(doc["experiment"]))]
+
+
+def _experiment(doc: dict, experiment: int) -> Model:
     exp = doc["experiment"][experiment]
     crystal = doc["crystal"][exp["crystal"]]
     beam = doc["beam"][exp["beam"]]
@@ -163,6 +201,9 @@ def read_expt(path: str | Path, experiment: int = 0) -> Model:
             osc = (osc[0], step)
         first, last = scan["image_range"]
         start, width = float(osc[0]), float(osc[1]) * (last - first + 1)
+    sigma_m = None
+    if exp.get("profile") is not None and doc.get("profile"):
+        sigma_m = doc["profile"][exp["profile"]].get("sigma_m")
     return Model(
         real_space=real,
         hall_symbol=crystal["space_group_hall_symbol"],
@@ -174,6 +215,7 @@ def read_expt(path: str | Path, experiment: int = 0) -> Model:
         panels=panels,
         scan_start=start,
         scan_width=width,
+        sigma_m=sigma_m,
     )
 
 

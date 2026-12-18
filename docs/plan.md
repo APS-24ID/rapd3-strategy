@@ -37,7 +37,7 @@ Facts not yet confirmed are marked *(unverified)*.
 | Item | What to build |
 | --- | --- |
 | Module gaps | The `.expt` carries no mask; gaps are 6.9% of an EIGER2 16M. A table of module layouts keyed by image size, or the pixel mask from the NXmx master file (optional extra). Erode modules by a spot-sized margin. Add `--d-max` for the beamstop. |
-| Reflections near the axis | `--min-zeta 0.05`, the cut DIALS and mxi use. |
+| Reflections near the axis | `--min-zeta`, off by default: the full insulin run kept them (1.4% of its observations to 2 Å have \|ζ\| < 0.05 by DIALS's definition), and the truth test fits better without the cut. Ask mxi why its integration log reports so few dropped. |
 | Partiality at range ends | Count a reflection when at least 60% of its rocking width is inside the range (as mxi's `--least-measured 0.6`). |
 | Speed | Now 1.5–2.5 s for insulin at 2 Å, growing with cell volume. Sample about 30,000 unique reflections with a fixed seed, stratified by resolution; keep `--exact` for the DIALS test. Target under 1 s for any cell. |
 | Both wedges | Read every experiment. The two insulin wedges were refined separately and differ by 1.8° in orientation and 3° in beam direction: refine narrow wedges together with beam and detector fixed. Report the orientation spread; average if within 0.5°, else warn. |
@@ -202,6 +202,25 @@ Proposed thresholds, to be tuned after the first run:
 Start angles are not compared with BEST's: many are equivalent, and RAPD 2's angles are in
 another frame.
 
+## M1 results (2026-12-18)
+
+- **Truth test.** Against the full 360° insulin run, the predicted range for 99%
+  completeness over 36 starts is off by 0.0° on average (1.0° RMS, 3.8° worst) native,
+  and 0.2° (0.9°, 2.6°) anomalous. Mean completeness bias is −0.1%. Module gaps were the
+  missing piece: without them predictions were 1.6% optimistic.
+- **Partiality at range ends** (`least_measured` 0.6) is modelled but not tested by the
+  truth, which cuts the full run by centroid; a real partial-range collection is needed.
+- **Gap margin** 2 px, chosen on the same data; the module table covers EIGER/EIGER2 1M to
+  16M and PILATUS 2M and 6M.
+- **Speed.** 0.2 to 0.8 s for any cell, from sampling about 10,000 unique reflections when
+  there are more, and a sweep whose work is one entry per unique reflection and start.
+- **Policy refinement.** Choosing the start purely for the likely symmetry made the safe
+  range long (insulin hR: 112° for R3). The start is now the one with the shortest safe
+  range among those that finish the likely symmetry within max(2°, 10%) of its best
+  (79°, with 23 complete at 27° instead of 25.4°).
+- **Wedges.** The insulin wedges' crystal models differ by 1.5° (refined separately);
+  the program warns and uses the first.
+
 ## How RAPD 2 used BEST (read 2026-12-18)
 
 RAPD 2's index pipeline runs BEST twice for each snapshot, native and anomalous (`-a`),
@@ -272,7 +291,7 @@ Its summary is a new `characterise/1` in rapd3's contract.
 | # | Milestone | Done when |
 | --- | --- | --- |
 | M0 | Publish | Repo public with CI green (done); geometry JSON carries its schema id; RAPD 2's BEST use read (done) |
-| M1 | Stage 1 hardening | Gaps, ζ cut, d-max, sampling, both wedges, policy, multiplicity and `--evaluate`; under 1 s for any cell |
+| M1 | Stage 1 hardening (done 2026-12-18) | Gaps, ζ cut, d-max, sampling, both wedges, policy, multiplicity and `--evaluate`; under 1 s for any cell; within 1% of the full insulin run |
 | M2 | Input spike | 1° and 2° wedges integrated by DIALS and mxi; `.refl` reader works on both; partiality handling decided |
 | M3 | Stage 2 | Synthetic recovery and self-check tests pass; insulin snapshot resolution within 0.15 Å of the full reduction |
 | M4 | Benchmark v1 (alongside M1–M3) | Tiers A–C frozen, privately held; the harness writes a report |

@@ -2,11 +2,12 @@ import gemmi
 import numpy as np
 import pytest
 
-from rapd3_strategy.completeness import unique_index
 from rapd3_strategy.model import model_from_cell, rotation
-from rapd3_strategy.predict import lattice_points
+from rapd3_strategy.predict import Recording
+from rapd3_strategy.reflections import Enumerated
 from rapd3_strategy.symmetry import (
     candidates,
+    given_rotations,
     indexed_rotations,
     lattice_of,
     lowest_point_group,
@@ -35,26 +36,28 @@ CASES = [
 def test_unique_reflections_match_gemmi(space_group, cell):
     model = model_from_cell(cell, space_group, TURNED)
     lattice = lattice_of(model)
-    hkl, s2 = lattice_points(lattice, 3.0)
     ops = indexed_rotations(model, lattice)
     sg = gemmi.SpaceGroup(space_group)
     assert point_group_name(ops) == sg.point_group_hm()
-    _, n = unique_index(hkl, ops, anomalous=False, s2=s2, s2_max=1 / 9.0)
-    expected = len(gemmi.make_miller_array(gemmi.UnitCell(*cell), sg, 3.0, unique=True))
+    units = Enumerated(model, lattice, 3.0, 0.0, Recording.ideal()).units(ops)
+    cell_ = gemmi.UnitCell(*cell)
+    every = gemmi.make_miller_array(cell_, sg, 3.0, unique=True)
     # gemmi also leaves out reflections absent through screw axes, a few axial ones, and
     # reflections exactly at d_min may fall either side by rounding.
-    assert expected - 5 <= n <= expected * 1.01 + 30
+    assert len(every) - 5 <= units.n <= len(every) * 1.01 + 30
+    centric = sg.operations().centric_flag_array(every)
+    anomalous = 2 * len(every) - int(centric.sum())
+    assert anomalous - 10 <= units.halves.sum() <= anomalous * 1.01 + 60
 
 
 def test_anomalous_counts_friedel_mates_apart():
     model = model_from_cell((50, 60, 70, 90, 90, 90), "P 2 2 2", TURNED)
     lattice = lattice_of(model)
-    hkl, s2 = lattice_points(lattice, 3.0)
-    ops = indexed_rotations(model, lattice)
-    _, native = unique_index(hkl, ops, False, s2, 1 / 9.0)
-    _, anomalous = unique_index(hkl, ops, True, s2, 1 / 9.0)
+    units = Enumerated(model, lattice, 3.0, 0.0, Recording.ideal()).units(
+        indexed_rotations(model, lattice)
+    )
     # In 222 the centric reflections (hk0, h0l, 0kl) have no separate Friedel mate.
-    assert native < anomalous < 2 * native
+    assert units.n < units.halves.sum() < 2 * units.n
 
 
 @pytest.mark.parametrize(
@@ -87,7 +90,8 @@ def test_candidates_are_lowest_first_and_distinct():
     model = model_from_cell((110.3, 110.3, 67.5, 90, 90, 120), "R 3", TURNED)
     found = candidates(model, lattice_of(model))
     assert [c.point_group for c in found] == ["3", "23", "432"]
-    assert [c.name for c in found] == ["indexed", "metric-lowest", "metric-highest"]
+    assert [c.roles for c in found] == [("indexed",), ("metric-lowest",), ("metric-highest",)]
+    assert found[1].misfit < 0.001
     assert all(c.crystal_system for c in found)
 
 
@@ -98,3 +102,23 @@ def test_operators_keep_reflection_lengths():
     h = np.array([3, -1, 2])
     for k in metric_rotations(lattice.primitive):
         assert np.linalg.norm(a @ k @ h) == pytest.approx(np.linalg.norm(a @ h))
+
+
+def test_given_space_group_is_placed_on_the_lattice():
+    model = model_from_cell((60, 60, 90, 90, 90, 90), "P 1", TURNED)
+    lattice = lattice_of(model)
+    metric = metric_rotations(lattice.primitive)
+    indexed = indexed_rotations(model, lattice)
+    assert point_group_name(given_rotations("P 43 21 2", metric, indexed)) == "422"
+    assert point_group_name(given_rotations("P 41", metric, indexed)) == "4"
+    with pytest.raises(ValueError, match="more than one"):
+        given_rotations("P 1 21 1", metric, indexed)  # which of the three two-folds?
+    with pytest.raises(ValueError, match="cannot have"):
+        given_rotations("P 21 3", metric, indexed)
+
+
+def test_candidates_merge_roles_and_add_p1():
+    model = model_from_cell((78, 78, 78, 90, 90, 90), "I 2 3", TURNED)
+    found = candidates(model, lattice_of(model), space_group="I 21 3", triclinic=True)
+    assert [c.point_group for c in found] == ["1", "23", "432"]
+    assert found[1].roles == ("indexed", "given", "metric-lowest")
