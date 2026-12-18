@@ -1,0 +1,517 @@
+{
+ "__id__": "ExperimentList",
+ "experiment": [
+  {
+   "__id__": "Experiment",
+   "identifier": "507285a4-65f5-9575-c99e-3af1f883b456",
+   "beam": 0,
+   "detector": 0,
+   "goniometer": 0,
+   "scan": 0,
+   "crystal": 0,
+   "imageset": 0
+  },
+  {
+   "__id__": "Experiment",
+   "identifier": "9a645f5c-b4d7-2114-92ab-193e23e57cd2",
+   "beam": 1,
+   "detector": 1,
+   "goniometer": 1,
+   "scan": 1,
+   "crystal": 1,
+   "imageset": 1
+  }
+ ],
+ "imageset": [
+  {
+   "__id__": "ImageSequence",
+   "template": "snapshot_master.h5",
+   "single_file_indices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ],
+   "mask": null,
+   "gain": null,
+   "pedestal": null,
+   "dx": null,
+   "dy": null,
+   "params": {
+    "dynamic_shadowing": "Auto",
+    "multi_panel": false
+   }
+  },
+  {
+   "__id__": "ImageSequence",
+   "template": "snapshot_master.h5",
+   "single_file_indices": [
+    900,
+    901,
+    902,
+    903,
+    904,
+    905,
+    906,
+    907,
+    908,
+    909
+   ],
+   "mask": null,
+   "gain": null,
+   "pedestal": null,
+   "dx": null,
+   "dy": null,
+   "params": {
+    "dynamic_shadowing": "Auto",
+    "multi_panel": false
+   }
+  }
+ ],
+ "beam": [
+  {
+   "__id__": "monochromatic",
+   "direction": [
+    -0.019907776952351644,
+    -0.0,
+    0.9998018205708646
+   ],
+   "wavelength": 0.9537381056779992,
+   "divergence": 0.0,
+   "sigma_divergence": 0.0,
+   "polarization_normal": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "polarization_fraction": 0.999,
+   "flux": 0.0,
+   "transmission": 1.0,
+   "probe": "x-ray",
+   "sample_to_source_distance": 0.0
+  },
+  {
+   "__id__": "monochromatic",
+   "direction": [
+    0.033087605701931644,
+    -0.0,
+    0.9994524552718421
+   ],
+   "wavelength": 0.9537381056779992,
+   "divergence": 0.0,
+   "sigma_divergence": 0.0,
+   "polarization_normal": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "polarization_fraction": 0.999,
+   "flux": 0.0,
+   "transmission": 1.0,
+   "probe": "x-ray",
+   "sample_to_source_distance": 0.0
+  }
+ ],
+ "detector": [
+  {
+   "panels": [
+    {
+     "name": "/entry/instrument/detector/module",
+     "type": "SENSOR_PAD",
+     "fast_axis": [
+      0.9997073542943062,
+      -0.022253862635944716,
+      0.009485323803586373
+     ],
+     "slow_axis": [
+      -0.022182184888589165,
+      -0.999725087237124,
+      -0.00759609256744109
+     ],
+     "origin": [
+      -151.96361130130379,
+      170.0862230646293,
+      -170.4799975255532
+     ],
+     "raw_image_offset": [
+      0,
+      0
+     ],
+     "image_size": [
+      4148,
+      4362
+     ],
+     "pixel_size": [
+      0.075,
+      0.075
+     ],
+     "trusted_range": [
+      0.0,
+      33005.0
+     ],
+     "thickness": 0.45,
+     "material": "Si",
+     "mu": 3.663092965478474,
+     "identifier": "",
+     "mask": [],
+     "gain": 1.0,
+     "pedestal": 0.0,
+     "px_mm_strategy": {
+      "type": "ParallaxCorrectedPxMmStrategy"
+     }
+    }
+   ],
+   "hierarchy": {
+    "name": "",
+    "type": "",
+    "fast_axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "slow_axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "origin": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "raw_image_offset": [
+     0,
+     0
+    ],
+    "image_size": [
+     0,
+     0
+    ],
+    "pixel_size": [
+     0.0,
+     0.0
+    ],
+    "trusted_range": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.0,
+    "material": "",
+    "mu": 0.0,
+    "identifier": "",
+    "mask": [],
+    "gain": 1.0,
+    "pedestal": 0.0,
+    "px_mm_strategy": {
+     "type": "SimplePxMmStrategy"
+    },
+    "children": [
+     {
+      "panel": 0
+     }
+    ]
+   }
+  },
+  {
+   "panels": [
+    {
+     "name": "/entry/instrument/detector/module",
+     "type": "SENSOR_PAD",
+     "fast_axis": [
+      0.9975551972295648,
+      -0.05405569792726352,
+      -0.04429006662763676
+     ],
+     "slow_axis": [
+      -0.05433938416178062,
+      -0.9985088504396339,
+      -0.00522560261017387
+     ],
+     "origin": [
+      -155.27159530129975,
+      174.95445643262835,
+      -162.16306931714595
+     ],
+     "raw_image_offset": [
+      0,
+      0
+     ],
+     "image_size": [
+      4148,
+      4362
+     ],
+     "pixel_size": [
+      0.075,
+      0.075
+     ],
+     "trusted_range": [
+      0.0,
+      33005.0
+     ],
+     "thickness": 0.45,
+     "material": "Si",
+     "mu": 3.663092965478474,
+     "identifier": "",
+     "mask": [],
+     "gain": 1.0,
+     "pedestal": 0.0,
+     "px_mm_strategy": {
+      "type": "ParallaxCorrectedPxMmStrategy"
+     }
+    }
+   ],
+   "hierarchy": {
+    "name": "",
+    "type": "",
+    "fast_axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "slow_axis": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "origin": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "raw_image_offset": [
+     0,
+     0
+    ],
+    "image_size": [
+     0,
+     0
+    ],
+    "pixel_size": [
+     0.0,
+     0.0
+    ],
+    "trusted_range": [
+     0.0,
+     0.0
+    ],
+    "thickness": 0.0,
+    "material": "",
+    "mu": 0.0,
+    "identifier": "",
+    "mask": [],
+    "gain": 1.0,
+    "pedestal": 0.0,
+    "px_mm_strategy": {
+     "type": "SimplePxMmStrategy"
+    },
+    "children": [
+     {
+      "panel": 0
+     }
+    ]
+   }
+  }
+ ],
+ "goniometer": [
+  {
+   "axes": [
+    [
+     1.0,
+     -0.0037,
+     0.002
+    ],
+    [
+     -0.0046,
+     0.0372,
+     -0.9993
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "angles": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "names": [
+    "phi",
+    "chi",
+    "omega"
+   ],
+   "scan_axis": 2
+  },
+  {
+   "axes": [
+    [
+     1.0,
+     -0.0037,
+     0.002
+    ],
+    [
+     -0.0046,
+     0.0372,
+     -0.9993
+    ],
+    [
+     1.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "angles": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "names": [
+    "phi",
+    "chi",
+    "omega"
+   ],
+   "scan_axis": 2
+  }
+ ],
+ "scan": [
+  {
+   "image_range": [
+    1,
+    10
+   ],
+   "batch_offset": 0,
+   "properties": {
+    "epochs": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "exposure_time": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "oscillation": [
+     0.0,
+     0.09999999999999432,
+     0.19999999999998863,
+     0.29999999999998295,
+     0.39999999999997726,
+     0.4999999999999716,
+     0.5999999999999659,
+     0.6999999999999602,
+     0.7999999999999545,
+     0.8999999999999487
+    ]
+   },
+   "valid_image_ranges": {}
+  },
+  {
+   "image_range": [
+    901,
+    910
+   ],
+   "batch_offset": 0,
+   "properties": {
+    "epochs": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "exposure_time": [
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    "oscillation": [
+     89.99999999999488,
+     90.09999999999488,
+     90.19999999999487,
+     90.29999999999487,
+     90.39999999999486,
+     90.49999999999486,
+     90.59999999999485,
+     90.69999999999484,
+     90.79999999999484,
+     90.89999999999483
+    ]
+   },
+   "valid_image_ranges": {}
+  }
+ ],
+ "crystal": [
+  {
+   "__id__": "crystal",
+   "real_space_a": [
+    47.99951740565941,
+    21.448364068624656,
+    -57.6120468915143
+   ],
+   "real_space_b": [
+    49.21979470803247,
+    -57.2012172172653,
+    19.71209012735271
+   ],
+   "real_space_c": [
+    -36.83194370583024,
+    -48.48837352468601,
+    -48.73827546402921
+   ],
+   "space_group_hall_symbol": " I 2 2 3"
+  },
+  {
+   "__id__": "crystal",
+   "real_space_a": [
+    49.7964527881525,
+    20.528373308338352,
+    -56.32188223188938
+   ],
+   "real_space_b": [
+    47.55992893771028,
+    -58.10008316877263,
+    20.873158226144575
+   ],
+   "real_space_c": [
+    -36.491391974947504,
+    -47.70976277668145,
+    -49.65291619467614
+   ],
+   "space_group_hall_symbol": " I 2 2 3"
+  }
+ ]
+}
