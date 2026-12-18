@@ -15,7 +15,7 @@ import pytest
 
 from rapd3_strategy.cli import main
 from rapd3_strategy.completeness import evaluate
-from rapd3_strategy.detector import MODULE_LAYOUTS, layout_fits, module_fraction
+from rapd3_strategy.detector import module_fraction
 from rapd3_strategy.geometry import Settings, geometry
 from rapd3_strategy.model import read_experiments, read_expt
 from rapd3_strategy.predict import (
@@ -49,11 +49,6 @@ def test_reads_the_snapshot():
 def test_eiger_16m_modules():
     panel = read_expt(CUBIC).panels[0]
     assert module_fraction(panel) == pytest.approx(0.931, abs=0.001)
-
-
-def test_every_module_layout_tiles_its_image():
-    for size, layout in MODULE_LAYOUTS.items():
-        assert layout_fits(size, layout), size
 
 
 def test_moving_the_detector():

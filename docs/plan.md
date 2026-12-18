@@ -265,8 +265,8 @@ another frame.
   missing piece: without them predictions were 1.6% optimistic.
 - **Partiality at range ends** (`least_measured` 0.6) is modelled but not tested by the
   truth, which cuts the full run by centroid; a real partial-range collection is needed.
-- **Gap margin** 2 px, chosen on the same data; the module table covers EIGER/EIGER2 1M to
-  16M and PILATUS 2M and 6M.
+- **Gap margin** 2 px, chosen on the same data; every EIGER, EIGER2, PILATUS (to PILATUS3)
+  and PILATUS4 model is recognised from its pixel and image sizes, as dxtbx does.
 - **Speed.** 0.2 to 0.8 s for any cell, from sampling about 10,000 unique reflections when
   there are more, and a sweep whose work is one entry per unique reflection and start.
 - **Policy refinement.** Choosing the start purely for the likely symmetry made the safe

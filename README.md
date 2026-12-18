@@ -70,7 +70,8 @@ the scanning axis at 30°. It takes 0.2 to 0.8 s for any cell.
 2. List every reciprocal-lattice point out to `--d-min`, and solve for the two angles of
    the scanning axis at which each meets the Ewald sphere. Points that never do are in the
    blind region near the axis. Keep the diffracted beams that land on a detector module:
-   gaps between modules (6.9% of an EIGER2 16M) are looked up from the image size.
+   gaps between modules (6.9% of an EIGER2 16M) are worked out from the pixel and image
+   sizes, for every EIGER, EIGER2, PILATUS (to PILATUS3) and PILATUS4 model.
 3. Map every reflection to its symmetry-unique one: with Friedel mates merged (native), and
    with them kept apart (anomalous). Above about 10,000 unique reflections, a sample of
    them stands for the rest (standard error about 0.1% at 99% completeness).

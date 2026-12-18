@@ -1,34 +1,70 @@
 """Gaps between detector modules.
 
 A DIALS ``.expt`` describes a hybrid-pixel detector as one panel without its mask, so the
-module layout is looked up from the image size. Each entry gives, in pixels, a module's
-width and the gap after it along the fast axis, then the same along the slow axis.
+module layout is worked out from the pixel size and the image size: a detector of a family
+is a whole number of its modules, with fixed gaps between them. This is how dxtbx finds
+the gaps too. It covers every model of each family (EIGER 500K to 16M, PILATUS 100K to
+6M, PILATUS4 1M and 4M) and their CdTe versions; the single-pixel gap down the middle of a
+PILATUS4 CdTe module is left out.
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 import numpy as np
 
 from .model import Panel
 
-MODULE_LAYOUTS: dict[tuple[int, int], tuple[int, int, int, int]] = {
-    (4148, 4362): (1028, 12, 512, 38),  # EIGER2 16M
-    (3108, 3262): (1028, 12, 512, 38),  # EIGER2 9M
-    (2068, 2162): (1028, 12, 512, 38),  # EIGER2 4M
-    (1028, 1062): (1028, 12, 512, 38),  # EIGER2 1M
-    (4150, 4371): (1030, 10, 514, 37),  # EIGER 16M (first generation)
-    (3110, 3269): (1030, 10, 514, 37),  # EIGER 9M
-    (2070, 2167): (1030, 10, 514, 37),  # EIGER 4M
-    (1030, 1065): (1030, 10, 514, 37),  # EIGER 1M
-    (2463, 2527): (487, 7, 195, 17),  # PILATUS 6M
-    (1475, 1679): (487, 7, 195, 17),  # PILATUS 2M
-}
+
+@dataclass(frozen=True)
+class Family:
+    name: str
+    pixel_mm: float
+    module_fast: int  # pixels
+    gap_fast: int
+    module_slow: int
+    gap_slow: int
+
+    def tiles(self, image_px: tuple[int, int]) -> bool:
+        """Whether a whole number of modules and gaps makes up the image."""
+        w, h = image_px
+        return (w + self.gap_fast) % (self.module_fast + self.gap_fast) == 0 and (
+            h + self.gap_slow
+        ) % (self.module_slow + self.gap_slow) == 0
+
+    def modules(self, image_px: tuple[int, int]) -> tuple[int, int]:
+        w, h = image_px
+        return (
+            (w + self.gap_fast) // (self.module_fast + self.gap_fast),
+            (h + self.gap_slow) // (self.module_slow + self.gap_slow),
+        )
+
+
+# Module sizes and gaps: dxtbx's FormatPilatusHelpers for EIGER and PILATUS (also PILATUS2
+# and PILATUS3), DECTRIS's technical specifications for PILATUS4.
+FAMILIES = (
+    Family("EIGER2", 0.075, 1028, 12, 512, 38),
+    Family("EIGER", 0.075, 1030, 10, 514, 37),
+    Family("PILATUS", 0.172, 487, 7, 195, 17),
+    Family("PILATUS4", 0.150, 513, 7, 255, 20),
+)
+
+
+def family_of(panel: Panel) -> Family | None:
+    """The detector family the panel is a whole number of modules of, if any."""
+    if panel.image_px is None or panel.pixel_mm is None:
+        return None
+    size = (int(panel.image_px[0]), int(panel.image_px[1]))
+    for family in FAMILIES:
+        if all(abs(p - family.pixel_mm) < 0.001 for p in panel.pixel_mm) and family.tiles(size):
+            return family
+    return None
 
 
 def module_layout(panel: Panel) -> tuple[int, int, int, int] | None:
-    if panel.image_px is None:
-        return None
-    return MODULE_LAYOUTS.get(tuple(panel.image_px))
+    f = family_of(panel)
+    return None if f is None else (f.module_fast, f.gap_fast, f.module_slow, f.gap_slow)
 
 
 def in_module(panel: Panel, u_mm: np.ndarray, v_mm: np.ndarray, margin_px: float) -> np.ndarray:
@@ -50,13 +86,6 @@ def in_module(panel: Panel, u_mm: np.ndarray, v_mm: np.ndarray, margin_px: float
         & (x <= panel.image_px[0])
         & (y <= panel.image_px[1])
     )
-
-
-def layout_fits(image_px: tuple[int, int], layout: tuple[int, int, int, int]) -> bool:
-    """Whether a whole number of modules and gaps makes up the image."""
-    mf, gf, ms, gs = layout
-    w, h = image_px
-    return (w + gf) % (mf + gf) == 0 and (h + gs) % (ms + gs) == 0
 
 
 def module_fraction(panel: Panel) -> float:
