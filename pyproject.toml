@@ -27,8 +27,16 @@ Repository = "https://github.com/APS-24ID/rapd3-strategy"
 [project.scripts]
 rapd3-strategy = "rapd3_strategy.cli:main"
 
+[project.optional-dependencies]
+rflx = [
+    "h5py>=3.10",
+    "hdf5plugin>=4.0",
+]
+
 [dependency-groups]
 dev = [
+    "h5py>=3.10",
+    "hdf5plugin>=4.0",
     "pytest>=8",
     "ruff>=0.14",
 ]

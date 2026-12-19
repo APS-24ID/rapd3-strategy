@@ -13,7 +13,7 @@ and ``R`` a right-handed rotation about the scanning axis.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import gemmi
@@ -43,6 +43,8 @@ class Panel:
     size_mm: tuple[float, float]
     pixel_mm: tuple[float, float] | None = None
     image_px: tuple[int, int] | None = None
+    thickness_mm: float | None = None  # sensor
+    mu: float | None = None  # sensor's linear attenuation coefficient, 1/mm
 
     @property
     def normal(self) -> np.ndarray:
@@ -63,7 +65,10 @@ class Model:
     panels: tuple[Panel, ...]
     scan_start: float = 0.0  # degrees: where the snapshot started
     scan_width: float = 0.0  # degrees covered by the snapshot
+    scan_step: float = 0.0  # degrees per image of the snapshot
     sigma_m: float | None = None  # degrees: DIALS's mosaicity, when the file has a profile
+    polarization_normal: np.ndarray = field(default_factory=lambda: np.array([0.0, 1.0, 0.0]))
+    polarization_fraction: float = 0.999
 
     @property
     def distance(self) -> float:
@@ -167,7 +172,10 @@ def _panels(det: dict) -> tuple[Panel, ...]:
 def _panel(p: dict, origin, fast, slow) -> Panel:
     px = (float(p["pixel_size"][0]), float(p["pixel_size"][1]))
     image = (int(p["image_size"][0]), int(p["image_size"][1]))
-    return Panel(origin, fast, slow, (image[0] * px[0], image[1] * px[1]), px, image)
+    size = (image[0] * px[0], image[1] * px[1])
+    thickness = p.get("thickness") or None
+    mu = p.get("mu") or None
+    return Panel(origin, fast, slow, size, px, image, thickness, mu)
 
 
 def read_expt(path: str | Path, experiment: int = 0) -> Model:
@@ -191,7 +199,7 @@ def _experiment(doc: dict, experiment: int) -> Model:
     s0 = -direction / np.linalg.norm(direction) / wavelength
     axis, fixed, setting = _goniometer(doc["goniometer"][exp["goniometer"]])
     panels = _panels(doc["detector"][exp["detector"]])
-    start = width = 0.0
+    start = width = step = 0.0
     if exp.get("scan") is not None and doc.get("scan"):
         scan = doc["scan"][exp["scan"]]
         osc = scan.get("oscillation")
@@ -200,7 +208,8 @@ def _experiment(doc: dict, experiment: int) -> Model:
             step = osc[1] - osc[0] if len(osc) > 1 else 0.0
             osc = (osc[0], step)
         first, last = scan["image_range"]
-        start, width = float(osc[0]), float(osc[1]) * (last - first + 1)
+        start, step = float(osc[0]), float(osc[1])
+        width = step * (last - first + 1)
     sigma_m = None
     if exp.get("profile") is not None and doc.get("profile"):
         sigma_m = doc["profile"][exp["profile"]].get("sigma_m")
@@ -215,7 +224,10 @@ def _experiment(doc: dict, experiment: int) -> Model:
         panels=panels,
         scan_start=start,
         scan_width=width,
+        scan_step=step,
         sigma_m=sigma_m,
+        polarization_normal=_vec(beam.get("polarization_normal", [0.0, 1.0, 0.0])),
+        polarization_fraction=float(beam.get("polarization_fraction", 0.999)),
     )
 
 

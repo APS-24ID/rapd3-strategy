@@ -33,6 +33,9 @@ class Units:
     obs_half: np.ndarray  # (n_obs,) 0 or 1
     obs_phi: np.ndarray
     obs_margin: np.ndarray
+    obs_zeta: np.ndarray
+    obs_lp: np.ndarray
+    obs_qe: np.ndarray
     sampled: bool
     scale: float = 1.0  # unique reflections in the whole set per unit of weight
 
@@ -108,6 +111,9 @@ class Enumerated:
             obs_half=half[self.obs.index][keep].astype(np.int64),
             obs_phi=self.obs.phi[keep],
             obs_margin=self.obs.margin[keep],
+            obs_zeta=self.obs.zeta[keep],
+            obs_lp=self.obs.lp[keep],
+            obs_qe=self.obs.qe[keep],
             sampled=False,
         )
 
@@ -168,6 +174,9 @@ def sampled_units(
         obs_half=half[obs.index],
         obs_phi=obs.phi,
         obs_margin=obs.margin,
+        obs_zeta=obs.zeta,
+        obs_lp=obs.lp,
+        obs_qe=obs.qe,
         sampled=True,
         scale=scale,
     )

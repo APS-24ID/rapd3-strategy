@@ -81,6 +81,9 @@ class Observations:
     index: np.ndarray
     phi: np.ndarray  # degrees, 0 <= phi < 360
     margin: np.ndarray
+    zeta: np.ndarray  # |zeta|
+    lp: np.ndarray  # DIALS's lp correction
+    qe: np.ndarray  # detector efficiency
 
 
 def _hits_detector(model: Model, s1: np.ndarray, rec: Recording) -> np.ndarray:
@@ -106,6 +109,29 @@ def zeta(model: Model, s1: np.ndarray) -> np.ndarray:
     s0 = model.s0
     c = np.cross(s1, s0) @ m2
     return c / (np.linalg.norm(s1, axis=1) * np.linalg.norm(s0))
+
+
+def lp_factor(model: Model, s1: np.ndarray) -> np.ndarray:
+    """DIALS's ``lp`` column: the factor that corrects a raw intensity for the Lorentz
+    factor and polarisation, I_corrected = I_raw * lp / qe. Small near the rotation axis."""
+    s1n = s1 / np.linalg.norm(s1, axis=1)[:, None]
+    s0n = model.s0 / np.linalg.norm(model.s0)
+    pn = model.polarization_normal / np.linalg.norm(model.polarization_normal)
+    pf = model.polarization_fraction
+    p1 = (s1n @ pn) ** 2
+    p3 = (s1n @ s0n) ** 2
+    polarization = (1.0 - 2.0 * pf) * (1.0 - p1) + pf * (1.0 + p3)
+    return np.abs(zeta(model, s1)) / polarization
+
+
+def detector_efficiency(model: Model, s1: np.ndarray) -> np.ndarray:
+    """DIALS's ``qe`` column: the fraction of photons the sensor stops, for its thickness
+    along each beam's path; 1 where the sensor is not described."""
+    p = model.panels[0]
+    if p.thickness_mm is None or p.mu is None:
+        return np.ones(len(s1))
+    cos_a = np.abs(s1 @ p.normal) / np.linalg.norm(s1, axis=1)
+    return 1.0 - np.exp(-p.mu * p.thickness_mm / cos_a)
 
 
 def rotation_angles(model: Model, lattice: Lattice, hkl: np.ndarray) -> np.ndarray:
@@ -151,13 +177,13 @@ def observations(
     keep = z >= rec.min_zeta
     if not rec.ideal_detector:
         keep &= _hits_detector(model, s1, rec)
-    idx, phi, z = idx[keep], phi[keep], z[keep]
+    idx, phi, z, s1 = idx[keep], phi[keep], z[keep], s1[keep]
     if rec.edge_sigmas > 0:
         with np.errstate(divide="ignore"):
             margin = np.minimum(rec.edge_sigmas * rec.sigma_m / z, 180.0)
     else:
         margin = np.zeros_like(phi)
-    return Observations(idx, phi, margin)
+    return Observations(idx, phi, margin, z, lp_factor(model, s1), detector_efficiency(model, s1))
 
 
 def detector_resolution(model: Model, samples: int = 64) -> tuple[float, float]:

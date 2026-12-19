@@ -1,4 +1,5 @@
-"""Command line: ``rapd3-strategy geometry indexed.expt --d-min 2.0``."""
+"""Command line: ``rapd3-strategy geometry indexed.expt --d-min 2.0`` and
+``rapd3-strategy resolution integrated.expt integrated.refl``."""
 
 from __future__ import annotations
 
@@ -13,6 +14,10 @@ from . import __version__
 from .geometry import POLICIES, GeometryResult, Settings, geometry, to_json
 from .model import read_experiments
 from .predict import Recording
+from .reflections_io import read_reflections
+from .resolution import ResolutionResult, resolution
+from .resolution import Settings as ResolutionSettings
+from .resolution import to_json as resolution_json
 
 
 def _pct(x: float) -> str:
@@ -139,6 +144,83 @@ def _geometry(args: argparse.Namespace) -> int:
     return 0
 
 
+def _d(x: float | None) -> str:
+    return f"{x:.2f} Å" if x is not None else "beyond the prediction"
+
+
+def format_resolution(result: ResolutionResult, wavelength: float) -> str:
+    f = result.falloff
+    s = result.settings
+    lines = [
+        f"Falloff: B = {f.b:.1f} ± {f.b_sigma:.1f} Å² over {f.dss_range[0] ** -0.5:.2f} to "
+        f"{f.dss_range[1] ** -0.5:.2f} Å, from the snapshot's {s.intensities} intensities",
+        "Noise model against the snapshot's own sigmas (1 where right): "
+        + " ".join(f"{c['sigma_ratio']:.2f}" for c in result.check),
+        "",
+        f"Predicted for {s.range:g}° from {s.start:g}° at {s.exposure:g}× the snapshot's photons "
+        f"per degree, merged in point group {result.point_group}:",
+        "   d_max   d_min   mult  <I/sigma>  CC1/2",
+    ]
+    rows = [r for r in result.shells.rows() if r["completeness"] > 0]
+    # Down to a little past where the data fade out; the JSON has every shell.
+    last = next((i for i, r in enumerate(rows) if r["cc_half"] < 0.05), len(rows) - 1)
+    for r in rows[: last + 1]:
+        if r is not None:
+            lines.append(
+                f"  {r['d_max']:6.2f}  {r['d_min']:6.2f}  {r['multiplicity']:5.1f}"
+                f"  {r['isigma']:9.1f}  {r['cc_half']:5.3f}"
+            )
+    lim_i, lim_c = result.isigma_limit, result.cc_half_limit
+
+    def interval(lim):
+        if lim.low is None or lim.high is None:
+            return ""
+        return f" ({lim.low:.2f} to {lim.high:.2f} for B ± 1 sigma)"
+
+    lines += [
+        "",
+        "Resolution limits:",
+        f"  snapshot's own, <I/sigma> = {s.snapshot_isigma:g} per reflection: "
+        + _d(result.snapshot_limit),
+        f"  predicted, merged <I/sigma> = {s.isigma:g}: {_d(lim_i.d)}{interval(lim_i)}",
+        f"  predicted, CC1/2 = {s.cc_half:g}: {_d(lim_c.d)}{interval(lim_c)}",
+    ]
+    c = result.distance
+    if c is not None:
+        lines += [
+            "",
+            f"Detector distance: {c.distance:.0f} mm, set by {c.limited_by}; it puts "
+            f"{c.edge_resolution:.2f} Å at the nearest edge and {c.corner_resolution:.2f} Å "
+            f"in the corners (target {result.target:.2f} Å)",
+        ]
+    for w in result.warnings:
+        lines.append(f"warning: {w}")
+    return "\n".join(lines)
+
+
+def _resolution(args: argparse.Namespace) -> int:
+    models = read_experiments(args.expt)
+    settings = ResolutionSettings(
+        intensities=args.intensities,
+        min_partiality=args.min_partiality,
+        systematic=args.systematic,
+        error_scale=args.error_scale,
+        isigma=args.isigma,
+        cc_half=args.cc_half,
+        start=args.start,
+        range=args.range,
+        oscillation=args.oscillation,
+        exposure=args.exposure,
+        distance_limits=tuple(args.distance_limits),
+    )
+    result = resolution(models[0], read_reflections(args.refl), settings, args.space_group)
+    print(format_resolution(result, models[0].wavelength))
+    doc = resolution_json(result, {"expt": Path(args.expt).name, "refl": Path(args.refl).name})
+    Path(args.json).write_text(json.dumps(doc, indent=1) + "\n")
+    print(f"\nWrote {args.json}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rapd3-strategy",
@@ -206,12 +288,64 @@ def build_parser() -> argparse.ArgumentParser:
         "--json", default="strategy_geometry.json", help="JSON output (strategy_geometry.json)"
     )
     g.set_defaults(func=_geometry)
+
+    r = sub.add_parser(
+        "resolution",
+        help="resolution limits and detector distance",
+        description=(
+            "From a snapshot's integrated reflections (DIALS .refl or mxi .rflx) and its "
+            "integrated .expt, fit the falloff of intensity with resolution, predict the "
+            "merged <I/sigma> and CC1/2 of a sweep, and choose the detector distance."
+        ),
+    )
+    r.add_argument("expt", type=Path, help="DIALS experiment list from integration")
+    r.add_argument("refl", type=Path, help="integrated reflections: DIALS .refl or mxi .rflx")
+    r.add_argument("--space-group", help="the space group, when it is known")
+    r.add_argument(
+        "--intensities",
+        choices=("summation", "profile"),
+        default="summation",
+        help="intensities the reduction will merge: summation (default, conservative) or "
+        "profile, with the gain measured on the snapshot",
+    )
+    w = r.add_argument_group("the sweep to predict")
+    w.add_argument("--start", type=float, default=0.0, help="start angle, degrees (0)")
+    w.add_argument("--range", type=float, default=360.0, help="rotation range, degrees (360)")
+    w.add_argument("--oscillation", type=float, help="degrees per image (the snapshot's)")
+    w.add_argument(
+        "--exposure",
+        type=float,
+        default=1.0,
+        help="photons per degree, relative to the snapshot's (1)",
+    )
+    c = r.add_argument_group("criteria")
+    c.add_argument("--isigma", type=float, default=2.0, help="merged <I/sigma> at the limit (2)")
+    c.add_argument("--cc-half", type=float, default=0.3, help="CC1/2 at the limit (0.3)")
+    c.add_argument(
+        "--min-partiality", type=float, default=0.5, help="least partiality fitted (0.5)"
+    )
+    c.add_argument("--systematic", type=float, default=0.02, help="k in sigma = ... + k I (0.02)")
+    c.add_argument("--error-scale", type=float, default=1.0, help="sigmas times this (1)")
+    r.add_argument(
+        "--distance-limits",
+        type=float,
+        nargs=2,
+        default=(100.0, 1000.0),
+        metavar=("MIN", "MAX"),
+        help="detector distance limits, mm (100 1000; a beamline sets its own)",
+    )
+    r.add_argument(
+        "--json",
+        default="strategy_resolution.json",
+        help="JSON output (strategy_resolution.json)",
+    )
+    r.set_defaults(func=_resolution)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if not 0 < args.target <= 1:
+    if args.command == "geometry" and not 0 < args.target <= 1:
         print("--target must be between 0 and 1", file=sys.stderr)
         return 2
     try:

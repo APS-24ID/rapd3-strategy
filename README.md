@@ -7,9 +7,12 @@ away to put the detector and how hard to expose. It is written by NE-CAT for
 and 24-ID-E, and is open source so that it can be checked and used anywhere.
 
 It starts from a snapshot indexed by [DIALS](https://dials.github.io) (a `.expt` file) and
-needs only Python, [numpy](https://numpy.org) and [gemmi](https://gemmi.readthedocs.io).
+needs only Python, [numpy](https://numpy.org) and [gemmi](https://gemmi.readthedocs.io);
+reading mxi's `.rflx` reflection files also needs h5py and hdf5plugin
+(`pip install 'rapd3-strategy[rflx]'`).
 
-**Status:** stage 1, the geometry, works. Stages 2 and 3 are planned.
+**Status:** stage 1, the geometry, works; stage 2, resolution and detector distance, works
+and is checked against one crystal. Stage 3 is planned.
 
 ## Test data
 
@@ -30,9 +33,9 @@ file was made. Please cite the dataset if you use them.
 1. **Geometry** (done). Completeness, native and anomalous, against start angle and
    rotation range, from the crystal's orientation, symmetry and cell; the smallest range
    that reaches a target completeness, and the best start for it.
-2. **Resolution and detector distance** (planned). The resolution the crystal diffracts to,
-   from how I/σ(I) falls off with resolution in the snapshot, and the detector distance
-   that records it.
+2. **Resolution and detector distance** (first version). The resolution the crystal
+   diffracts to, from how intensity falls off with resolution in the snapshot, and the
+   detector distance that records it.
 3. **Exposure and transmission** (planned). Exposure time and transmission that give the
    wanted I/σ(I) within a dose limit, with the dose from
    [RADDOSE-3D](https://github.com/GarmanGroup/RADDOSE-3D).
@@ -49,6 +52,7 @@ git clone https://github.com/APS-24ID/rapd3-strategy
 cd rapd3-strategy
 uv sync
 uv run rapd3-strategy geometry indexed.expt --d-min 2.0
+uv run rapd3-strategy resolution integrated.expt integrated.refl
 ```
 
 It prints a table and a recommended start and range, and writes everything it worked out
@@ -141,6 +145,39 @@ From the hR snapshot, the recommendation for native data is to start at 101° an
 78.9°, planned for R3. From that start the data are complete at 27.0° if the crystal is
 cubic. The two snapshots are in [tests/fixtures](tests/fixtures).
 
+## How the resolution stage works
+
+`rapd3-strategy resolution integrated.expt integrated.refl` takes the snapshot's
+integrated reflections, from DIALS (`.refl`) or mxi (`.rflx`), and the integrated `.expt`
+(for the mosaicity and the degrees per image).
+
+1. Correct each summation intensity for Lorentz-polarisation, detector efficiency and
+   partiality (reflections with at least half their intensity recorded), and fit
+   ⟨I⟩ = K ⟨J⟩ exp(−B/2d²) over equal-count shells, where ⟨J⟩ is the average intensity of
+   a protein, ported from cctbx (Popov & Bourenkov 2003). Ice rings are left out where the
+   background shows them.
+2. Model each measurement's variance from the snapshot: the spot's counts, the background
+   per pixel by resolution, the foreground pixels per image and the images a spot spans
+   (from the mosaicity and the reflection's ζ), and 2% of the intensity as systematic
+   error. The model is checked against the snapshot's own sigmas, shell by shell.
+3. Predict every recording of every unique reflection in the planned sweep (stage 1's
+   prediction; 360° from 0° by default, `--start`, `--range`, `--oscillation`,
+   `--exposure`), draw true intensities from Wilson statistics about the fit, and merge in
+   the likely point group: merged ⟨I/σ⟩ and CC½ by shell.
+4. Report three limits (the snapshot's own ⟨I/σ⟩ = 1 per reflection, the predicted merged
+   ⟨I/σ⟩ = 2, the predicted CC½ = 0.3), each predicted limit with its range for B ± 1σ,
+   and choose the longest detector distance that puts the CC½ limit 2% inside the nearest
+   detector edge, within `--distance-limits` (a beamline sets its own) and with spots
+   kept apart.
+
+It writes `strategy_resolution.json` (schema `rapd3-strategy/resolution/1`).
+
+**Summation or profile fitting.** The reduction merges profile-fitted intensities, which
+for weak spots are far more precise than summation; but how much more depends on the
+integration program, and the reduction gives part of it back. The default, `summation`,
+is conservative and gives the same answer from DIALS and mxi. `--intensities profile`
+takes the gain the snapshot's own profile fitting reports, and with mxi is optimistic.
+
 ## How it is checked
 
 - **Against a real collection.** The insulin crystal's full 360° run (the first sweep of
@@ -160,6 +197,25 @@ cubic. The two snapshots are in [tests/fixtures](tests/fixtures).
   60° for 3 and 6, 45° for 422, 30° for 622.
 - **Unique reflections against gemmi**, native and anomalous, for space groups from every
   crystal system; **sampling against enumeration**; and the sweep against a direct count.
+- **Resolution against a real collection.** From two 1° wedges of the insulin sweep,
+  integrated by DIALS or by mxi, stage 2 predicts the merged statistics of the whole 360°
+  sweep:
+
+  | | merged ⟨I/σ⟩ = 2 | CC½ = 0.3 |
+  | --- | --- | --- |
+  | recorded (mxi, multiplicity 40) | 1.34 Å | 1.26 Å |
+  | predicted from the DIALS snapshot | 1.44 Å | 1.31 Å |
+  | predicted from the mxi snapshot | 1.43 Å | 1.30 Å |
+
+  Merged ⟨I/σ⟩ is predicted at 0.55 to 0.97 times what was recorded in every shell, and
+  CC½ never above it: conservative, by 0.05 to 0.1 Å. (These use the sweep's own detector;
+  `resolution` itself predicts the crystal's limit as if the detector caught everything,
+  1.30 and 1.28 Å.) The falloff fitted to the snapshot, B = 16 Å², agrees between the two
+  programs, and the noise model reproduces the snapshot's sigmas to within 4%. The
+  recommended distance is 152–156 mm, against the 170 mm the sweep was recorded at, where
+  1.26 Å was reached only in the detector's corners.
+- **The protein curve against cctbx:** γ to rounding, ⟨J⟩ within 0.2%; Lorentz-polarisation
+  and detector efficiency exactly as DIALS computes them.
 - **Later:** each stage against the strategies BEST gave RAPD 2 for the same snapshots.
 
 ## Development

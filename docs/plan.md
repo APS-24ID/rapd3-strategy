@@ -86,7 +86,7 @@ or two 1° frames?
 - Report the covariance and carry it to an interval on the resolution.
 - No anisotropic fit from one wedge; say so.
 
-**The ⟨J⟩ curve (open).** Two open curves ship with cctbx (in CCP4 9, BSD-style licence):
+**The ⟨J⟩ curve (decided 2026-12-19: Zwart's `gamma_protein`, ported, below).** Two open curves ship with cctbx (in CCP4 9, BSD-style licence):
 Zwart's `gamma_protein` coefficients in `mmtbx/scaling/absolute_scaling.py`, and a
 tabulated curve in `cctbx/maptbx/prepare_map_for_docking.py`. Port both with attribution,
 and choose on the benchmark.
@@ -115,6 +115,46 @@ reflections, fall back to the falloff of spot counts and say `basis: spots`.
 - Prefer the longest distance that holds the target, since background per pixel falls
   as 1/D².
 - Report which constraint set the answer.
+
+### Stage 2 results (2026-12-19)
+
+- **Input (M2).** mxi's `.rflx` is HDF5 (bitshuffle-LZ4), not msgpack; it holds DIALS's
+  columns under DIALS's names, and `mxi convert` makes a `.refl`. Both are read: `.refl`
+  by a small msgpack decoder (no new dependency), `.rflx` with h5py and hdf5plugin as an
+  optional extra. From two 1° wedges (ten 0.1° images each) of the insulin sweep, DIALS
+  gives 4,771 usable summation intensities and mxi 4,897. DIALS keeps reflections whose
+  centres lie outside the wedge (median partiality 0.02); mxi keeps only those inside.
+  Decision: fit reflections with partiality ≥ 0.5, divided by it. 2° wedges not yet tried.
+- **⟨J⟩.** `gamma_protein` ported with its licence (`protein.py`): γ matches cctbx to
+  rounding, Σf²(1 + γ) to 0.2% (IT92 form factors from gemmi against cctbx's WK1995).
+  The tabulated curve was not needed.
+- **Lorentz-polarisation and detector efficiency** computed from the predicted beams match
+  DIALS's `lp` and `qe` exactly, so predicted recordings carry them.
+- **Noise model.** Background per pixel and foreground pixels per image by resolution,
+  images spanned from σ_m/|ζ|: reproduces the snapshot's summation sigmas to within 4%
+  in every shell, from either program.
+- **Truth (Tier C, insulin).** Predicting the full 360° sweep from the snapshot, with
+  summation intensities: merged ⟨I/σ⟩ = 2 at 1.44 Å (DIALS) and 1.43 Å (mxi) against 1.34
+  recorded; CC½ = 0.3 at 1.31 and 1.30 Å against 1.26. Within the 0.15 Å threshold,
+  conservative in every shell (⟨I/σ⟩ 0.55–0.97 of recorded).
+- **Why conservative: profile fitting.** The reduction merges profile-fitted intensities.
+  On the full sweep, mxi's profile-fitted variances are 0.13–0.2 of summation's beyond
+  1.7 Å, and Var(I_prf − I_sum) ≈ Var(sum) − Var(prf) confirms the gain is real, as CC½
+  (which ignores sigmas) also shows. DIALS reports a gain of only 1.3. Taking mxi's gain
+  (`--intensities profile`) overshoots (⟨I/σ⟩ up to 1.8× recorded); the reduction gives
+  part of it back. The truth lies between, so summation is the default. Calibrating the
+  gain needs more Tier C crystals.
+- **A finding for mxi:** on the full sweep, its profile-fitted intensities of strong
+  reflections are 0.67–0.76 of the summation intensities beyond 1.7 Å (0.97 at 2–3 Å).
+- **Distance.** The longest distance putting the CC½ limit 2% inside the nearest edge:
+  152–156 mm for insulin (recorded at 170 mm, where 1.26 Å was only in the corners).
+  Spot separation from the snapshot's spot size and the longest cell edge.
+- **From RAPD 2:** it passed `-DIS_MIN`/`-DIS_MAX` from site parameters to BEST, rounded
+  BEST's distance to the nearest 10 mm, and on BEST's "negative B" failure lowered the
+  resolution and reran. NE-CAT's limits belong in the site file (M8).
+- **Not done yet:** the fallback on spot counts when too few reflections integrate; the
+  background's dependence on distance (per pixel ∝ 1/D² at fixed 2θ), so the prediction
+  is for the snapshot's distance; the beamstop shadow; anisotropy (not from one wedge).
 
 ## Stage 3: dose, exposure and the plan
 
@@ -355,8 +395,8 @@ Its summary is a new `characterise/1` in rapd3's contract.
 | --- | --- | --- |
 | M0 | Publish | Repo public with CI green (done); geometry JSON carries its schema id; RAPD 2's BEST use read (done) |
 | M1 | Stage 1 hardening (done 2026-12-18) | Gaps, ζ cut, d-max, sampling, both wedges, policy, multiplicity and `--evaluate`; under 1 s for any cell; within 1% of the full insulin run |
-| M2 | Input spike | 1° and 2° wedges integrated by DIALS and mxi; `.refl` reader works on both; partiality handling decided |
-| M3 | Stage 2 | Synthetic recovery and self-check tests pass; insulin snapshot resolution within 0.15 Å of the full reduction |
+| M2 | Input spike (done 2026-12-19, for 1° wedges) | 1° and 2° wedges integrated by DIALS and mxi; `.refl` reader works on both; partiality handling decided |
+| M3 | Stage 2 (first version 2026-12-19) | Synthetic recovery and self-check tests pass; insulin snapshot resolution within 0.15 Å of the full reduction |
 | M4 | Benchmark v1 (alongside M1–M3) | Tiers A–C frozen, privately held; the harness writes a report |
 | M5 | Dose | RADDOSE-3D example reproduced; fallback within 25% |
 | M6 | Exposure and `plan` | Native and anomalous plans; limits never exceeded; a full run under 5 s |
