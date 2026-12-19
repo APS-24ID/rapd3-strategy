@@ -11,6 +11,20 @@ needs only Python, [numpy](https://numpy.org) and [gemmi](https://gemmi.readthed
 
 **Status:** stage 1, the geometry, works. Stages 2 and 3 are planned.
 
+## Test data
+
+The tests and the insulin example use data from a public dataset recorded at Diamond Light
+Source, beamline I04, on a DECTRIS EIGER2 16M, and shared under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+
+> Winter, G., Aragão, D. & Bertram, F. (2023). *Four sweep cubic insulin data set recorded
+> using dose mode (1MGy / scan) on Diamond Light Source beamline i04*. Zenodo.
+> [doi:10.5281/zenodo.8376818](https://doi.org/10.5281/zenodo.8376818)
+
+Only small files derived from its first sweep (`ins10_1`) are in this repository; the
+images are on Zenodo. [tests/fixtures/README.md](tests/fixtures/README.md) says how each
+file was made. Please cite the dataset if you use them.
+
 ## Stages
 
 1. **Geometry** (done). Completeness, native and anomalous, against start angle and
@@ -112,8 +126,9 @@ never short.
 
 ## Example: insulin
 
-Cubic insulin (I2₁3, a = 78 Å), measured on an EIGER2 16M at Diamond Light Source
-beamline I04, indexed by DIALS from two 1° wedges 90° apart, at 2.0 Å, target 99%:
+Cubic insulin (I2₁3, a = 78 Å) from the [test dataset](#test-data)
+([doi:10.5281/zenodo.8376818](https://doi.org/10.5281/zenodo.8376818)), indexed by DIALS
+from two 1° wedges 90° apart, at 2.0 Å, target 99%:
 
 | Indexed as | Point group | Native: range for 99% | Anomalous: range for 99% |
 | --- | --- | --- | --- |
@@ -128,7 +143,8 @@ cubic. The two snapshots are in [tests/fixtures](tests/fixtures).
 
 ## How it is checked
 
-- **Against a real collection.** The insulin crystal's full 360° run records what each
+- **Against a real collection.** The insulin crystal's full 360° run (the first sweep of
+  the [test dataset](#test-data)) records what each
   range would have given. Over 36 start angles, the predicted range for 99% completeness
   differs from the recorded one by 0.0° on average, 1.0° RMS and 3.8° at worst, native
   (anomalous: 0.2°, 0.9° and 2.6°). The best range is 25.5° predicted against 25.6°

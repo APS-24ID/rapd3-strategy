@@ -1,5 +1,8 @@
 """The insulin example: cubic I2(1)3, a = 78 Å, on an EIGER2 16M at Diamond beamline I04.
 
+Data: Winter, Aragão & Bertram (2023), Zenodo, doi:10.5281/zenodo.8376818 (CC BY 4.0);
+see tests/fixtures/README.md.
+
 ``insulin_cI.expt`` and ``insulin_hR.expt`` are DIALS's models from two 1-degree wedges 90
 degrees apart, in the cubic setting and in the rhombohedral one DIALS recommended from so
 little data. ``insulin_observed_2A.json`` is what the full 360-degree run of the same

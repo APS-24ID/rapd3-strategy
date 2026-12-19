@@ -12,11 +12,11 @@ Facts not yet confirmed are marked *(unverified)*.
 | Java and RADDOSE-3D on the snapshot workers | Yes |
 | Which open protein intensity curve to use | Open: compare both (below) and decide on the benchmark |
 | Symmetry policy | Plan the range for the safe symmetry, pick the start for the likely one (below) |
-| Snapshot pair 90° apart | Uncertain: the program must handle consecutive frames well |
+| Snapshot pair 90° apart | Yes: the controls will take two 1° wedges 90° apart. Design for that; the rule for consecutive frames (confidence low, at least 180°) stays only as a fallback |
 | Flux, beam and crystal size | Given at firing time, in the stream data |
-| Default dose limits | Open: start from the literature values below; replace them with sensitivities measured on reference datasets (M10) |
+| Default dose limits | min(30 MGy, 10 MGy × d in Å) for native data at 100 K, as a setting (table below); lower for anomalous and room temperature. Sensitivities measured on reference datasets replace them where they exist (M10) |
 | Mini-kappa | In routine use: kappa strategies are in scope |
-| Insulin test data | May be redistributed |
+| Insulin test data | Kept in the repo and cited prominently: Winter, Aragão & Bertram (2023), Zenodo, [doi:10.5281/zenodo.8376818](https://doi.org/10.5281/zenodo.8376818), CC BY 4.0 |
 
 ## Principles
 
@@ -146,7 +146,8 @@ for tests and for missing values. Without flux, no dose is reported and the plan
 - It is AGPL and runs as a separate program; it is never bundled in this MIT package.
 - A closed-form fallback (marked `source: analytic`) covers a missing Java or a timeout.
 
-**Dose limits (open).** Starting values, to be confirmed and calibrated:
+**Dose limits.** Defaults, each a setting; the native one is decided, the others are
+starting values to calibrate:
 
 | Case | Starting value | Basis |
 | --- | --- | --- |
@@ -205,8 +206,15 @@ Each pass's average diffraction-weighted dose comes from RADDOSE-3D (M5).
 
 **Without a second pass**, an existing single-pass run can still give a rough k from the
 scaling program's B against batch, converted to dose. It is marked low confidence, since
-absorption and decay are confounded there: in the insulin run mxi's relative B spans only
-−0.35 to +0.46 Å², and that run records no flux at all, so it has no dose scale.
+absorption and decay are confounded there: in the first insulin sweep mxi's relative B
+spans only −0.35 to +0.46 Å², over 1 MGy.
+
+**A first reference already exists.** The insulin test dataset
+([doi:10.5281/zenodo.8376818](https://doi.org/10.5281/zenodo.8376818)) is four full 360°
+turns of one crystal at 1 MGy each, the beam matched to the crystal so the dose is even:
+the same reflections at four doses, as the protocol asks. It can develop and test the
+`sensitivity` fit before NE-CAT collects its own. Its 4 MGy in all may give only a small B
+rise, which is itself a test of how small a rise the fit can measure.
 
 **Using it.** `rapd3-strategy sensitivity unmerged.mtz --doses passes.json` fits k and a,
 with uncertainties and the per-shell fit, and writes JSON with the schema id
@@ -372,13 +380,10 @@ Its summary is a new `characterise/1` in rapd3's contract.
 ## Open questions
 
 1. Which ⟨J⟩ curve: decide on the benchmark.
-2. Dose limits for native, anomalous and room-temperature data, until references (M10)
-   replace them.
-3. Whether the controls will change the snapshot pair to two wedges 90° apart, ideally in
-   fine frames.
-4. The exact stream-data fields for flux, beam size and crystal size.
-5. The mini-kappa's limits and shadow, for the kappa search.
-6. For M10: how a kind of sample is named, whether the beam intensity is recorded through a
+2. The anomalous and room-temperature dose defaults (the native one is decided).
+3. The exact stream-data fields for flux, beam size and crystal size.
+4. The mini-kappa's limits and shadow, for the kappa search.
+5. For M10: how a kind of sample is named, whether the beam intensity is recorded through a
    collection, and how a reference collection is requested at the beamline.
 
 ## References
@@ -395,4 +400,6 @@ Its summary is a new `characterise/1` in rapd3's contract.
 - Owen, Rudiño-Piñera & Garman (2006) PNAS 103, 4912–4917.
 - Pflugrath (1999) Acta Cryst. D55, 1718–1725.
 - Popov & Bourenkov (2003) Acta Cryst. D59, 1145–1153.
+- Winter, Aragão & Bertram (2023) Zenodo, doi:10.5281/zenodo.8376818 (the insulin test
+  data).
 - Zeldin, Gerstel & Garman (2013) J. Appl. Cryst. 46, 1225–1230.
