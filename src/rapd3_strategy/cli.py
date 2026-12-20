@@ -1,5 +1,6 @@
-"""Command line: ``rapd3-strategy geometry indexed.expt --d-min 2.0`` and
-``rapd3-strategy resolution integrated.expt integrated.refl``."""
+"""Command line: ``rapd3-strategy geometry indexed.expt --d-min 2.0``,
+``rapd3-strategy resolution integrated.expt integrated.refl`` and
+``rapd3-strategy plan integrated.expt integrated.refl --flux ... --beam W H``."""
 
 from __future__ import annotations
 
@@ -11,8 +12,11 @@ from pathlib import Path
 import numpy as np
 
 from . import __version__
+from .dose import DoseLimits
 from .geometry import POLICIES, GeometryResult, Settings, geometry, to_json
 from .model import read_experiments
+from .plan import Hardware, PlanResult, PlanSettings, plan
+from .plan import to_json as plan_json
 from .predict import Recording
 from .reflections_io import read_reflections
 from .resolution import ResolutionResult, resolution
@@ -221,6 +225,90 @@ def _resolution(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mgy(x: float | None) -> str:
+    return f"{x:.2g} MGy" if x is not None else "not computed (no flux)"
+
+
+def format_plan(result: PlanResult) -> str:
+    ps = result.settings
+    hw = ps.hardware
+    lines = []
+    if result.dose_rate is not None:
+        lines.append(
+            f"Dose rate at full transmission: {result.dose_rate / 1e6:.3g} MGy/s "
+            f"({result.energy_kev:.2f} keV; analytic estimate, see docs/plan.md)"
+        )
+    lines.append(f"Falloff B from the snapshot: {result.resolution.falloff.b:.1f} Å²")
+    for mode, p in result.plans.items():
+        lines += [
+            "",
+            f"{mode.capitalize()} plan ({p.symmetry}):",
+            f"  start {p.start:g}°, range {p.range:g}°, {p.oscillation:g}° per image, "
+            f"{p.images} images",
+            f"  exposure {p.exposure:.4g} s per image at {100 * p.transmission:.3g}% transmission"
+            f", {p.time:.1f} s in all",
+            f"  detector distance {p.distance:.0f} mm",
+            f"  dose {_mgy(p.dose)}"
+            + (
+                f" (limit {p.dose_limit:.3g} MGy: {p.dose_limit_basis})"
+                if p.dose_limit is not None
+                else ""
+            ),
+            f"  predicted: merged <I/sigma> = {result.resolution.settings.isigma:g} at "
+            f"{_d(p.isigma_limit)}, CC1/2 = {result.resolution.settings.cc_half:g} at "
+            f"{_d(p.cc_half_limit)}",
+            f"  completeness {100 * p.completeness:.1f}%, anomalous pairs "
+            f"{100 * p.anomalous_pairs:.1f}%, multiplicity {p.multiplicity:.1f}",
+            "  limited by: " + ", ".join(p.limited_by),
+        ]
+        lines += [f"  note: {n}" for n in p.notes]
+    lines += [
+        "",
+        "PLACEHOLDER hardware limits, until NE-CAT supplies its own: "
+        f"distance {hw.distance_limits[0]:g}-{hw.distance_limits[1]:g} mm, "
+        f"exposure from {hw.min_exposure:g} s, goniometer to {hw.max_speed:g}°/s, "
+        f"transmission from {hw.min_transmission:g}, oscillation from {hw.min_oscillation:g}°",
+    ]
+    lines += [f"warning: {w}" for w in result.warnings]
+    return "\n".join(lines)
+
+
+def _plan(args: argparse.Namespace) -> int:
+    models = read_experiments(args.expt)
+    hw = Hardware(
+        distance_limits=tuple(args.distance_limits),
+        min_exposure=args.min_exposure,
+        max_speed=args.max_speed,
+        min_transmission=args.min_transmission,
+        min_oscillation=args.min_oscillation,
+    )
+    settings = PlanSettings(
+        flux=args.flux,
+        beam_um=tuple(args.beam) if args.beam else None,
+        beam_profile=args.beam_profile,
+        crystal_um=tuple(args.crystal) if args.crystal else None,
+        energy_kev=args.energy,
+        solvent_fraction=args.solvent,
+        snapshot_exposure=args.snapshot_exposure,
+        snapshot_transmission=args.snapshot_transmission,
+        temperature=args.temperature,
+        limits=DoseLimits(override=args.dose_limit),
+        b_per_mgy=args.b_per_mgy,
+        aim=args.aim,
+        multiplicity=args.multiplicity,
+        hardware=hw,
+        space_group=args.space_group,
+        policy=args.policy,
+        stage2=ResolutionSettings(intensities=args.intensities, probe=0.6),
+    )
+    result = plan(models, read_reflections(args.refl), settings)
+    print(format_plan(result))
+    doc = plan_json(result, {"expt": Path(args.expt).name, "refl": Path(args.refl).name})
+    Path(args.json).write_text(json.dumps(doc, indent=1) + "\n")
+    print(f"\nWrote {args.json}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rapd3-strategy",
@@ -332,7 +420,7 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=2,
         default=(100.0, 1000.0),
         metavar=("MIN", "MAX"),
-        help="detector distance limits, mm (100 1000; a beamline sets its own)",
+        help="detector distance limits, mm (PLACEHOLDER 100 1000 until NE-CAT supplies its own)",
     )
     r.add_argument(
         "--json",
@@ -340,6 +428,72 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON output (strategy_resolution.json)",
     )
     r.set_defaults(func=_resolution)
+
+    hw0 = Hardware()
+    p = sub.add_parser(
+        "plan",
+        help="exposure, transmission, oscillation, range and dose",
+        description=(
+            "Stages 2, 1 and 3 in turn: resolution and distance, the range at that distance, "
+            "then the oscillation, the dose to spend and the exposure and transmission that "
+            "deliver it, for a native and an anomalous plan."
+        ),
+    )
+    p.add_argument("expt", type=Path, help="DIALS experiment list from integration")
+    p.add_argument("refl", type=Path, help="integrated reflections: DIALS .refl or mxi .rflx")
+    p.add_argument("--space-group", help="the space group, when it is known")
+    p.add_argument("--policy", choices=POLICIES, default="safe", help="symmetry policy (safe)")
+    p.add_argument(
+        "--intensities",
+        choices=("summation", "profile"),
+        default="summation",
+        help="intensities the reduction will merge (summation)",
+    )
+    b = p.add_argument_group("beam and crystal (from the collection stream)")
+    b.add_argument("--flux", type=float, help="photons/s at the sample at full transmission")
+    b.add_argument("--beam", type=float, nargs=2, metavar=("W", "H"), help="beam size, µm")
+    b.add_argument("--beam-profile", choices=("tophat", "gaussian"), default="tophat")
+    b.add_argument(
+        "--crystal",
+        type=float,
+        nargs=3,
+        metavar=("X", "Y", "Z"),
+        help="crystal size, µm: horizontal, vertical, along the beam (default: the beam's)",
+    )
+    b.add_argument("--energy", type=float, help="keV (default: the snapshot's)")
+    b.add_argument("--solvent", type=float, default=0.5, help="solvent fraction (0.5)")
+    b.add_argument("--snapshot-exposure", type=float, required=True, help="snapshot's s per image")
+    b.add_argument(
+        "--snapshot-transmission", type=float, default=1.0, help="snapshot's transmission (1)"
+    )
+    q = p.add_argument_group("dose")
+    q.add_argument("--temperature", choices=("100K", "room"), default="100K")
+    q.add_argument(
+        "--dose-limit",
+        type=float,
+        help="MGy, for every plan (default: min(30, 10 × d) native, 5 anomalous, 0.2 room "
+        "temperature)",
+    )
+    q.add_argument("--b-per-mgy", type=float, default=1.0, help="rise in B with dose, Å²/MGy (1)")
+    q.add_argument("--aim", type=float, help="spend only the dose that reaches this, Å")
+    q.add_argument("--multiplicity", type=float, default=3.5, help="native multiplicity aim (3.5)")
+    h = p.add_argument_group("hardware (PLACEHOLDERS until NE-CAT supplies its own)")
+    h.add_argument(
+        "--distance-limits",
+        type=float,
+        nargs=2,
+        default=hw0.distance_limits,
+        metavar=("MIN", "MAX"),
+        help="detector distance, mm (100 1000)",
+    )
+    h.add_argument("--min-exposure", type=float, default=hw0.min_exposure, help="s (0.002)")
+    h.add_argument("--max-speed", type=float, default=hw0.max_speed, help="°/s (90)")
+    h.add_argument("--min-transmission", type=float, default=hw0.min_transmission, help="(0.001)")
+    h.add_argument(
+        "--min-oscillation", type=float, default=hw0.min_oscillation, help="degrees (0.01)"
+    )
+    p.add_argument("--json", default="strategy_plan.json", help="JSON output (strategy_plan.json)")
+    p.set_defaults(func=_plan)
     return parser
 
 

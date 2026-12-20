@@ -1,6 +1,7 @@
 # Plan for rapd3-strategy
 
-Status: written 2026-12-18. Stage 1 (geometry) is built; everything else here is planned.
+Status: written 2026-12-18. Stage 1 (geometry) is built; stage 2 (resolution and distance)
+and stage 3 (exposure and dose, analytic dose) have first versions; the rest is planned.
 Facts not yet confirmed are marked *(unverified)*.
 
 ## Decisions so far (2026-12-18)
@@ -192,8 +193,8 @@ starting values to calibrate:
 | Case | Starting value | Basis |
 | --- | --- | --- |
 | Native, 100 K | min(30 MGy, 10 MGy × d in Å) | Owen et al. 2006; Howells et al. 2009 |
-| Anomalous | about 5 MGy | specific damage comes before global; uncertain |
-| Room temperature | well under 1 MGy | *(unverified)* |
+| Anomalous | 5 MGy | reported optima for sulfur SAD cluster at 4–5 MGy; specific damage at anomalous sites can begin from 0.5–2 MGy (Oliéric et al. 2007; Holton 2007) *(figures from abstracts, to confirm)* |
+| Room temperature | 0.2 MGy | about half the 0.1–0.4 MGy half-doses reported at room temperature (Leal et al. 2013) |
 
 **Optimisation**, in order:
 
@@ -209,6 +210,46 @@ starting values to calibrate:
    fit. Respect the count-rate cap, and keep frames strong enough to refine.
 
 The output is a native plan and an anomalous plan, each saying what limited it.
+
+### Stage 3 results (2026-12-20)
+
+First version: `plan` (`src/rapd3_strategy/plan.py`) and an analytic dose
+(`src/rapd3_strategy/dose.py`); RADDOSE-3D not yet (its download needs its own ask).
+
+- **Dose:** fluence over the irradiated face × photon energy × photoelectric mass
+  absorption (from f'' by Cromer & Liberman, via gemmi) × the attenuation through the
+  crystal's depth, for protein (H8 C5 N1.5 O1.2 S0.04 per residue, 1.35 g/cm³) and water
+  in a solvent fraction (0.5). Top-hat or Gaussian beam; the crystal within the beam's full
+  width. Water's absorption is within 4–5% of NIST's μ_en/ρ at 10–20 keV (Compton left
+  out); a protein crystal takes 2560 photons/µm² per Gy at 12.4 keV, against Holton's
+  (2009) rule of thumb of about 2000.
+- **Photons per degree, g, relative to the snapshot** carry the calibration: the dose of a
+  plan is g × the snapshot's transmission-seconds per degree × the range × the dose rate.
+  So without a flux the resolution is still predicted at the snapshot's g.
+- **Damage:** B at the mid-dose, B₀ + k·D/2, with k = 1 Å²/MGy by default (Kmetko et al.
+  2006). With that k the insulin plans stop at 1.6–2 MGy: the best resolution comes near
+  3 MGy, and the last 0.02 Å is not worth the dose. With k = 0.2 (about what the 10 MGy per
+  Å half-dose implies at 1.3 Å) they spend 3–5 MGy and reach 1.20–1.22 Å. **k decides how
+  much dose a plan spends, and the two literature models differ by about 5× here**: it
+  needs calibrating at NE-CAT (M10).
+- **Insulin check** (the record: 1 MGy per 360° sweep, beam matched to the crystal; no
+  flux or sizes): the flux that makes the recorded collection 1 MGy (7.6 × 10¹¹ photons/s
+  for 50 µm) gives back exactly the recorded 0.026 transmission-seconds per degree for a 1
+  MGy full turn, and predicts CC½ = 0.3 at 1.28 Å (DIALS) or 1.29 Å (mxi) against 1.26 Å
+  recorded; merged ⟨I/σ⟩ = 2 at 1.42 or 1.40 Å against 1.34 Å. The native plan reaches
+  the same on the same dose over 32°.
+- **Not checked yet:** a prediction at a higher dose. The dataset's four sweeps merged
+  would be a 4 MGy truth (with damage in it); that needs sweeps 2–4 from Zenodo, about
+  27 GB, and its own ask.
+- **Placeholders** until NE-CAT supplies them: distance limits 100–1000 mm, shortest
+  exposure 0.002 s, goniometer 90°/s, strongest attenuation 0.001, finest oscillation
+  0.01°. Marked in the printed plan and in the JSON's `hardware.placeholders`.
+- **Not done yet:** RADDOSE-3D and the diffraction-weighted dose; Compton and escape terms;
+  a collection-time limit (a weak beam gives long exposures); the count-rate cap; frames
+  strong enough to refine; separate anomalous signal (the anomalous plan is predicted as
+  merged data); a crystal larger than the beam rotating new volume into it; more than one
+  turn; kappa.
+- **Speed:** 2.5 s for insulin, 5 s when the distance and range are redone.
 
 ## Radiation sensitivity from a reference dataset
 
@@ -398,8 +439,8 @@ Its summary is a new `characterise/1` in rapd3's contract.
 | M2 | Input spike (done 2026-12-19, for 1° wedges) | 1° and 2° wedges integrated by DIALS and mxi; `.refl` reader works on both; partiality handling decided |
 | M3 | Stage 2 (first version 2026-12-19) | Synthetic recovery and self-check tests pass; insulin snapshot resolution within 0.15 Å of the full reduction |
 | M4 | Benchmark v1 (alongside M1–M3) | Tiers A–C frozen, privately held; the harness writes a report |
-| M5 | Dose | RADDOSE-3D example reproduced; fallback within 25% |
-| M6 | Exposure and `plan` | Native and anomalous plans; limits never exceeded; a full run under 5 s |
+| M5 | Dose (analytic fallback first version 2026-12-20) | RADDOSE-3D example reproduced; fallback within 25% |
+| M6 | Exposure and `plan` (first version 2026-12-20) | Native and anomalous plans; limits never exceeded; a full run under 5 s |
 | M7 | Kappa | Kappa and phi choice, and second sweeps, within the goniometer's limits |
 | M8 | rapd3 integration | Wrappers, `characterise` pipeline and summary |
 | M9 | Validation campaign | Thresholds met, and a test at the beamline on standard crystals |
@@ -420,11 +461,14 @@ Its summary is a new `characterise/1` in rapd3's contract.
 ## Open questions
 
 1. Which ⟨J⟩ curve: decide on the benchmark.
-2. The anomalous and room-temperature dose defaults (the native one is decided).
+2. The anomalous and room-temperature dose defaults (the native one is decided; starting
+   values of 5 and 0.2 MGy are in), and the damage coefficient k (1 Å²/MGy for now).
 3. The exact stream-data fields for flux, beam size and crystal size.
 4. The mini-kappa's limits and shadow, for the kappa search.
 5. For M10: how a kind of sample is named, whether the beam intensity is recorded through a
    collection, and how a reference collection is requested at the beamline.
+6. NE-CAT's hardware limits: detector distance, frame rate, goniometer speed, attenuation
+   and oscillation steps (placeholders until then).
 
 ## References
 
@@ -433,9 +477,14 @@ Its summary is a new `characterise/1` in rapd3's contract.
 - Bury et al. (2018) Protein Sci. 27, 217–228.
 - Dauter (1999) Acta Cryst. D55, 1703–1717.
 - Diederichs (2010) Acta Cryst. D66, 733–740.
+- Fischer, Polikarpov & Craievich (2004) Protein Sci. 13, 2825–2828.
+- Holton (2009) J. Synchrotron Rad. 16, 133–142.
 - Holton & Frankel (2010) Acta Cryst. D66, 393–408.
+- Hubbell & Seltzer, X-Ray Mass Attenuation Coefficients, NIST Standard Reference
+  Database 126.
 - Howells et al. (2009) J. Electron Spectrosc. 170, 4–12.
 - Kmetko et al. (2006) Acta Cryst. D62, 1030–1038.
+- Leal et al. (2013) J. Synchrotron Rad. 20, 14–22.
 - Mueller, Wang & Schulze-Briese (2012) Acta Cryst. D68, 42–56.
 - Owen, Rudiño-Piñera & Garman (2006) PNAS 103, 4912–4917.
 - Pflugrath (1999) Acta Cryst. D55, 1718–1725.

@@ -12,7 +12,9 @@ reading mxi's `.rflx` reflection files also needs h5py and hdf5plugin
 (`pip install 'rapd3-strategy[rflx]'`).
 
 **Status:** stage 1, the geometry, works; stage 2, resolution and detector distance, works
-and is checked against one crystal. Stage 3 is planned.
+and is checked against one crystal; stage 3, exposure and dose, has a first version with a
+closed-form dose estimate. The beamline's hardware limits are placeholders until NE-CAT
+supplies its own.
 
 ## Test data
 
@@ -36,9 +38,10 @@ file was made. Please cite the dataset if you use them.
 2. **Resolution and detector distance** (first version). The resolution the crystal
    diffracts to, from how intensity falls off with resolution in the snapshot, and the
    detector distance that records it.
-3. **Exposure and transmission** (planned). Exposure time and transmission that give the
-   wanted I/σ(I) within a dose limit, with the dose from
-   [RADDOSE-3D](https://github.com/GarmanGroup/RADDOSE-3D).
+3. **Exposure and dose** (first version). Oscillation, total rotation, the dose to spend
+   within a dose limit, and the exposure and transmission that deliver it, for a native
+   and an anomalous plan. The dose is a closed-form estimate for now;
+   [RADDOSE-3D](https://github.com/GarmanGroup/RADDOSE-3D) is a later step.
 
 Each stage is checked against the strategies RAPD 2 recorded from BEST at NE-CAT. The
 full plan, with decisions taken so far, is in [docs/plan.md](docs/plan.md).
@@ -53,6 +56,8 @@ cd rapd3-strategy
 uv sync
 uv run rapd3-strategy geometry indexed.expt --d-min 2.0
 uv run rapd3-strategy resolution integrated.expt integrated.refl
+uv run rapd3-strategy plan integrated.expt integrated.refl --snapshot-exposure 0.0026 \
+    --flux 7.6e11 --beam 50 50 --crystal 50 50 50
 ```
 
 It prints a table and a recommended start and range, and writes everything it worked out
@@ -178,6 +183,53 @@ integration program, and the reduction gives part of it back. The default, `summ
 is conservative and gives the same answer from DIALS and mxi. `--intensities profile`
 takes the gain the snapshot's own profile fitting reports, and with mxi is optimistic.
 
+## How the plan works
+
+`rapd3-strategy plan integrated.expt integrated.refl` runs stage 2, then stage 1 at the
+distance stage 2 chose, then:
+
+1. **Oscillation:** half the mosaicity (Mueller et al. 2012), narrower if spots of
+   neighbouring orders would overlap in rotation (Dauter 1999), no finer than the hardware.
+2. **Range:** the symmetry's range for 99% completeness plus 5°, widened until the
+   multiplicity reaches 3.5 (native; `--multiplicity`); a full turn for anomalous data.
+3. **Dose:** the photons per degree, relative to the snapshot's, set the merged signal
+   (stage 2 predicts it); the flux, beam and crystal convert them to dose. Damage raises B
+   by 1 Å² per MGy (`--b-per-mgy`; Kmetko et al. 2006), taken at half the plan's dose. The
+   plan spends the least dose that comes within 0.02 Å of the best resolution its dose
+   limit allows, or that reaches `--aim`.
+4. **Exposure and transmission:** the shortest exposure the hardware allows, attenuated to
+   deliver that dose; full transmission and longer exposures if the beam is too weak; wider
+   images if it is too strong even fully attenuated.
+5. If the resolution moved, the distance and range are worked out once more.
+
+The beam and crystal come from the collection stream: `--flux` (photons/s at the sample at
+full transmission), `--beam W H` (µm; `--beam-profile tophat` or `gaussian`), `--crystal X Y
+Z` (µm; default matched to the beam), `--energy` (default the snapshot's) and the snapshot's
+own `--snapshot-exposure` and `--snapshot-transmission`. Without a flux no dose is computed
+and the plan keeps the snapshot's photons per degree.
+
+**Dose.** The average dose over the irradiated volume, from the fluence, the photon
+energy and the crystal's photoelectric absorption (from its elements' f'', for protein
+and water in the solvent fraction given), with the attenuation through its depth. Compton
+scattering, photoelectron escape and fluorescence escape are left out: an estimate,
+marked `source: analytic`.
+
+**Dose limits**, each a setting (`--dose-limit` overrides):
+
+| Case | Default | Basis |
+| --- | --- | --- |
+| Native, 100 K | min(30 MGy, 10 MGy × d in Å) | Owen et al. 2006; Howells et al. 2009 |
+| Anomalous, 100 K | 5 MGy (or the native limit, if lower) | sulfur SAD works best near 4–5 MGy; specific damage at anomalous sites can begin earlier |
+| Room temperature | 0.2 MGy | room-temperature half-doses of 0.1–0.4 MGy (Leal et al. 2013) |
+
+**Hardware: placeholders.** The detector distance limits (100–1000 mm), the shortest
+exposure (0.002 s), the goniometer's top speed (90°/s), the strongest attenuation (0.001)
+and the finest oscillation (0.01°) are placeholders until NE-CAT supplies its own; the
+printed plan and the JSON (`hardware.placeholders`) say so. Each has an option.
+
+It writes `strategy_plan.json` (schema `rapd3-strategy/plan/1`). A run takes 2.5 s, or 5 s
+when the dose moves the resolution and the distance and range are redone.
+
 ## How it is checked
 
 - **Against a real collection.** The insulin crystal's full 360° run (the first sweep of
@@ -216,7 +268,21 @@ takes the gain the snapshot's own profile fitting reports, and with mxi is optim
   1.26 Å was reached only in the detector's corners.
 - **The protein curve against cctbx:** γ to rounding, ⟨J⟩ within 0.2%; Lorentz-polarisation
   and detector efficiency exactly as DIALS computes them.
-- **Later:** each stage against the strategies BEST gave RAPD 2 for the same snapshots.
+- **Dose and plan against the insulin sweep.** The sweep was recorded at 1 MGy over 360°
+  with the beam matched to the crystal (0.0026 s per 0.1° image at full transmission, 13.0
+  keV); the record gives no flux or sizes. The flux that makes that collection 1 MGy
+  (7.6 × 10¹¹ photons/s for a 50 µm beam, a likely value for the beamline) gives back,
+  for a 1 MGy full-turn plan, exactly the recorded photons per degree, and a predicted
+  CC½ = 0.3 at 1.28 Å (DIALS snapshot) or 1.29 Å (mxi) against 1.26 Å recorded. On the
+  same 1 MGy the native plan, 32° to multiplicity 3.6, reaches 1.30–1.31 Å: the dose is
+  the budget, not the range.
+- **Dose against references:** photoelectric absorption of water within 4–5% of NIST's
+  energy absorption at 10–20 keV (the rest is Compton scattering); 2560 photons/µm² per Gy
+  at 12.4 keV in a protein crystal, against Holton's rule of thumb of about 2000.
+- **Limits never exceeded:** for beams 1000 times weaker and 100 times stronger, every plan
+  keeps within its dose limit and the hardware's.
+- **Later:** each stage against the strategies BEST gave RAPD 2 for the same snapshots;
+  the dose against RADDOSE-3D.
 
 ## Development
 

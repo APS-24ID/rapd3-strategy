@@ -1,0 +1,181 @@
+"""Stage 3: dose and the plan.
+
+The insulin sweep ins10_1 (Winter, Aragão & Bertram 2023, Zenodo, doi:10.5281/zenodo.8376818)
+was recorded at 1 MGy for its 360°, with the beam matched to the crystal: 3600 images of
+0.1° and 0.0026 s at full transmission, at 13.0 keV. The record gives no flux or sizes, so
+the check runs the chain backwards: the flux that makes the recorded collection 1 MGy must
+give back the recorded photons per degree, and the merged statistics the sweep recorded."""
+
+import json
+
+import numpy as np
+import pytest
+from test_resolution import EXPT, TRUTH, _snapshot, write_refl
+
+from rapd3_strategy.cli import main
+from rapd3_strategy.dose import (
+    Beam,
+    Composition,
+    Crystal,
+    DoseLimits,
+    dose_rate,
+    fluence_rate,
+    gray_per_fluence,
+    mass_absorption,
+)
+from rapd3_strategy.model import read_experiments
+from rapd3_strategy.plan import Hardware, PlanSettings, plan
+
+WATER = {"H": 0.111894, "O": 0.888106}
+# NIST (Hubbell & Seltzer, X-Ray Mass Attenuation Coefficients), water, mu_en/rho, cm²/g.
+NIST_WATER = {10.0: 4.944, 15.0: 1.374, 20.0: 0.5503}
+
+INSULIN_KEV = 12.99981595525  # the sweep's photon energy, from its metadata
+INSULIN_SECONDS = 3600 * 0.0026  # exposure of the whole sweep at full transmission
+SIZE = (50.0, 50.0, 50.0)  # µm: any size will do, as the beam matches the crystal
+
+
+@pytest.fixture(scope="module")
+def models():
+    return read_experiments(EXPT)
+
+
+def test_water_absorption_against_nist():
+    """Photoelectric absorption alone: within 6% of NIST's energy absorption, the rest
+    mostly Compton scattering, which the analytic dose leaves out."""
+    for kev, nist in NIST_WATER.items():
+        assert mass_absorption(WATER, kev) == pytest.approx(nist, rel=0.06)
+        assert mass_absorption(WATER, kev) < nist
+
+
+def test_photons_per_gray_near_holtons_rule():
+    """Holton (2009): about 2000 photons/µm² give 1 Gy at 12.4 keV in a protein crystal."""
+    thin = Crystal((50.0, 50.0, 0.001))
+    photons = 1.0 / gray_per_fluence(12.398, thin)
+    assert 2000 < photons < 2700
+
+
+def test_fluence_of_beam_profiles():
+    crystal = Crystal(SIZE)
+    assert fluence_rate(Beam(1e12, (50, 50)), crystal) == pytest.approx(1e12 / 2500)
+    # A Gaussian beam matched to the crystal puts erf(sqrt(ln 2))² of its flux on it.
+    g = fluence_rate(Beam(1e12, (50, 50), "gaussian"), crystal)
+    assert g == pytest.approx(0.7610**2 * 1e12 / 2500, rel=1e-3)
+    # A crystal larger than the beam: the dose is in the irradiated part.
+    assert fluence_rate(Beam(1e12, (20, 20)), Crystal((100, 100, 50))) == pytest.approx(1e12 / 400)
+
+
+def test_dose_scales_and_attenuates():
+    beam = Beam(1e12, (50, 50))
+    assert dose_rate(Beam(2e12, (50, 50)), Crystal(SIZE), 13.0) == pytest.approx(
+        2 * dose_rate(beam, Crystal(SIZE), 13.0)
+    )
+    thick = dose_rate(beam, Crystal((50, 50, 500)), 13.0)
+    assert thick < dose_rate(beam, Crystal(SIZE), 13.0)
+    # Water, mostly oxygen by mass, absorbs more per gram than carbon-rich protein.
+    wet = Crystal(SIZE, Composition(0.8))
+    assert dose_rate(beam, wet, 13.0) > dose_rate(beam, Crystal(SIZE), 13.0)
+
+
+def test_dose_limits():
+    lim = DoseLimits()
+    assert lim.limit(1.5, "native", "100K") == (15.0, "10 MGy per Å")
+    assert lim.limit(4.0, "native", "100K") == (30.0, "30 MGy")
+    assert lim.limit(1.5, "anomalous", "100K") == (5.0, "anomalous")
+    assert lim.limit(0.4, "anomalous", "100K") == (4.0, "10 MGy per Å")
+    assert lim.limit(1.5, "native", "room") == (0.2, "room temperature")
+    assert DoseLimits(override=2.0).limit(1.5, "anomalous", "room") == (2.0, "given")
+
+
+def _insulin_flux() -> float:
+    """The flux that gives the recorded sweep 1 MGy, with the beam matched to the crystal."""
+    per_second = 1e6 / INSULIN_SECONDS  # Gy/s
+    fluence = per_second / gray_per_fluence(INSULIN_KEV, Crystal(SIZE))
+    return fluence * SIZE[0] * SIZE[1]
+
+
+def _settings(**kw) -> PlanSettings:
+    base = dict(
+        flux=_insulin_flux(),
+        beam_um=SIZE[:2],
+        crystal_um=SIZE,
+        snapshot_exposure=0.0026,
+        snapshot_transmission=1.0,
+    )
+    return PlanSettings(**{**base, **kw})
+
+
+def test_insulin_one_mgy_gives_back_the_recorded_sweep(models):
+    """At the recorded sweep's dose, 1 MGy over a full turn, the plan must deliver the
+    snapshot's photons per degree (the snapshot is part of that sweep), and predict the
+    merged statistics the sweep recorded."""
+    flux = _insulin_flux()
+    rate = dose_rate(Beam(flux, SIZE[:2]), Crystal(SIZE), INSULIN_KEV)
+    assert rate * INSULIN_SECONDS == pytest.approx(1e6)
+    ps = _settings(limits=DoseLimits(override=1.0), b_per_mgy=0.0, d_tolerance=0.0)
+    result = plan(models, _snapshot("dials"), ps)
+    p = result.plans["anomalous"]
+    assert p.range == pytest.approx(360.0)
+    assert p.dose == pytest.approx(1.0, rel=1e-6)
+    assert p.photons_per_degree == pytest.approx(1.0, rel=1e-6)
+    # Transmission-seconds per degree as recorded: 0.0026 s per 0.1°.
+    assert p.transmission * p.exposure / p.oscillation == pytest.approx(0.026, rel=1e-6)
+    assert p.cc_half_limit == pytest.approx(TRUTH["cc_half_limit"], abs=0.15)
+    assert p.cc_half_limit >= TRUTH["cc_half_limit"]  # summation: conservative
+    # The dose is the budget: the native plan's narrower range reaches as far on 1 MGy.
+    n = result.plans["native"]
+    assert n.range < 60.0 and n.dose == pytest.approx(1.0, rel=1e-6)
+    assert n.cc_half_limit == pytest.approx(p.cc_half_limit, abs=0.05)
+    assert n.multiplicity >= 3.5 and n.completeness > 0.99
+
+
+def test_plans_keep_within_limits(models):
+    """Whatever the flux, no plan exceeds its dose limit or the hardware's limits."""
+    hw = Hardware(min_exposure=0.004, max_speed=20.0, min_transmission=0.01)
+    results = {}
+    for flux in (_insulin_flux() / 1000, _insulin_flux() * 100):
+        results[flux] = plan(models, _snapshot("mxi"), _settings(flux=flux, hardware=hw))
+        for p in results[flux].plans.values():
+            assert p.dose <= p.dose_limit * (1 + 1e-9)
+            assert hw.min_transmission <= p.transmission <= 1.0
+            assert p.exposure >= hw.min_exposure - 1e-12
+            assert p.oscillation / p.exposure <= hw.max_speed + 1e-9
+            assert p.oscillation >= hw.min_oscillation
+            assert hw.distance_limits[0] <= p.distance <= hw.distance_limits[1]
+    weak = results[_insulin_flux() / 1000]
+    assert "full transmission" in weak.plans["native"].limited_by
+    # A weak beam: full transmission and long exposures (no time limit yet).
+    assert weak.plans["native"].exposure > 1.0
+
+
+def test_no_flux_keeps_the_snapshots_photons(models):
+    result = plan(models, _snapshot("dials"), PlanSettings(snapshot_exposure=0.0026))
+    for p in result.plans.values():
+        assert p.dose is None and p.photons_per_degree == 1.0
+    assert any("no flux" in w for w in result.warnings)
+
+
+def test_room_temperature_and_aim(models):
+    room = plan(models, _snapshot("dials"), _settings(temperature="room"))
+    for p in room.plans.values():
+        assert p.dose_limit == 0.2 and p.dose <= 0.2
+    aimed = plan(models, _snapshot("dials"), _settings(aim=1.5))
+    p = aimed.plans["native"]
+    assert "aimed resolution" in p.limited_by
+    assert p.cc_half_limit <= 1.5
+
+
+def test_cli(tmp_path, capsys):
+    refl = tmp_path / "integrated.refl"
+    write_refl(refl, _snapshot("dials"))
+    out = tmp_path / "plan.json"
+    args = ["plan", str(EXPT), str(refl), "--snapshot-exposure", "0.0026"]
+    args += ["--flux", f"{_insulin_flux():.6g}", "--beam", "50", "50", "--json", str(out)]
+    assert main(args) == 0
+    text = capsys.readouterr().out
+    assert "Native plan" in text and "PLACEHOLDER" in text
+    doc = json.loads(out.read_text())
+    assert doc["schema"] == "rapd3-strategy/plan/1"
+    assert doc["dose"]["source"] == "analytic"
+    assert "distance_limits" in doc["hardware"]["placeholders"]
+    assert np.isfinite(doc["plans"]["native"]["dose_mgy"])

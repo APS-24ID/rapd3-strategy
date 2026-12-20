@@ -57,6 +57,7 @@ class Settings:
     oscillation: float | None = None  # default: the snapshot's
     exposure: float = 1.0
     max_units: int = 20_000
+    probe: float = 0.8  # predict out to this fraction of the snapshot's last reflection's d
     # Detector distance.
     distance_limits: tuple[float, float] = (100.0, 1000.0)  # mm; a site sets its own
     edge_margin: float = 0.02  # the target resolution this fraction inside the nearest edge
@@ -495,7 +496,6 @@ def choose_distance(
 
 
 SCHEMA = "rapd3-strategy/resolution/1"
-PROBE = 0.8  # predict out to this fraction of the snapshot's highest-resolution reflection
 
 
 @dataclass(frozen=True)
@@ -519,6 +519,11 @@ class ResolutionResult:
     measured_d_min: float
     settings: Settings
     warnings: list[str]
+    # What stage 3 predicts with; not written to the JSON.
+    model: Model | None = None
+    noise: Noise | None = None
+    units: Units | None = None
+    edges: np.ndarray | None = None
 
 
 def _merging_ops(model: Model, lattice: Lattice, space_group: str | None):
@@ -586,7 +591,7 @@ def resolution(
     lattice = lattice_of(model)
     cand = _merging_ops(model, lattice, space_group)
     measured_d_min = float(m.d.min())
-    d_probe = max(PROBE * measured_d_min, 0.5 * model.wavelength * 1.01)
+    d_probe = max(settings.probe * measured_d_min, 0.5 * model.wavelength * 1.01)
     # The crystal's limit, wherever the detector is: every diffracted beam counts.
     rec = Recording(ideal_detector=True, least_measured=0.5)
     units = unique_reflections(model, lattice, cand.ops, d_probe, rec, settings.max_units)
@@ -633,6 +638,10 @@ def resolution(
         measured_d_min=measured_d_min,
         settings=settings,
         warnings=warnings,
+        model=model,
+        noise=noise,
+        units=units,
+        edges=edges,
     )
 
 
