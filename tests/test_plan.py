@@ -24,7 +24,9 @@ from rapd3_strategy.dose import (
     mass_absorption,
 )
 from rapd3_strategy.model import read_experiments
-from rapd3_strategy.plan import Hardware, PlanSettings, plan
+from rapd3_strategy.plan import Fixed, Hardware, PlanSettings, plan
+from rapd3_strategy.raddose import Raddose3d
+from rapd3_strategy.raddose import run as run_raddose
 
 WATER = {"H": 0.111894, "O": 0.888106}
 # NIST (Hubbell & Seltzer, X-Ray Mass Attenuation Coefficients), water, mu_en/rho, cm²/g.
@@ -101,6 +103,7 @@ def _settings(**kw) -> PlanSettings:
         crystal_um=SIZE,
         snapshot_exposure=0.0026,
         snapshot_transmission=1.0,
+        dose_model="analytic",
     )
     return PlanSettings(**{**base, **kw})
 
@@ -116,7 +119,7 @@ def test_insulin_one_mgy_gives_back_the_recorded_sweep(models):
     result = plan(models, _snapshot("dials"), ps)
     p = result.plans["anomalous"]
     assert p.range == pytest.approx(360.0)
-    assert p.dose == pytest.approx(1.0, rel=1e-6)
+    assert p.dose.value == pytest.approx(1.0, rel=1e-6)
     assert p.photons_per_degree == pytest.approx(1.0, rel=1e-6)
     # Transmission-seconds per degree as recorded: 0.0026 s per 0.1°.
     assert p.transmission * p.exposure / p.oscillation == pytest.approx(0.026, rel=1e-6)
@@ -124,7 +127,7 @@ def test_insulin_one_mgy_gives_back_the_recorded_sweep(models):
     assert p.cc_half_limit >= TRUTH["cc_half_limit"]  # summation: conservative
     # The dose is the budget: the native plan's narrower range reaches as far on 1 MGy.
     n = result.plans["native"]
-    assert n.range < 60.0 and n.dose == pytest.approx(1.0, rel=1e-6)
+    assert n.range < 60.0 and n.dose.value == pytest.approx(1.0, rel=1e-6)
     assert n.cc_half_limit == pytest.approx(p.cc_half_limit, abs=0.05)
     assert n.multiplicity >= 3.5 and n.completeness > 0.99
 
@@ -136,7 +139,7 @@ def test_plans_keep_within_limits(models):
     for flux in (_insulin_flux() / 1000, _insulin_flux() * 100):
         results[flux] = plan(models, _snapshot("mxi"), _settings(flux=flux, hardware=hw))
         for p in results[flux].plans.values():
-            assert p.dose <= p.dose_limit * (1 + 1e-9)
+            assert p.dose.value <= p.dose_limit * (1 + 1e-9)
             assert hw.min_transmission <= p.transmission <= 1.0
             assert p.exposure >= hw.min_exposure - 1e-12
             assert p.oscillation / p.exposure <= hw.max_speed + 1e-9
@@ -149,7 +152,9 @@ def test_plans_keep_within_limits(models):
 
 
 def test_no_flux_keeps_the_snapshots_photons(models):
-    result = plan(models, _snapshot("dials"), PlanSettings(snapshot_exposure=0.0026))
+    result = plan(
+        models, _snapshot("dials"), PlanSettings(snapshot_exposure=0.0026, dose_model="analytic")
+    )
     for p in result.plans.values():
         assert p.dose is None and p.photons_per_degree == 1.0
     assert any("no flux" in w for w in result.warnings)
@@ -158,7 +163,7 @@ def test_no_flux_keeps_the_snapshots_photons(models):
 def test_room_temperature_and_aim(models):
     room = plan(models, _snapshot("dials"), _settings(temperature="room"))
     for p in room.plans.values():
-        assert p.dose_limit == 0.2 and p.dose <= 0.2
+        assert p.dose_limit == 0.2 and p.dose.value <= 0.2
     aimed = plan(models, _snapshot("dials"), _settings(aim=1.5))
     p = aimed.plans["native"]
     assert "aimed resolution" in p.limited_by
@@ -171,11 +176,148 @@ def test_cli(tmp_path, capsys):
     out = tmp_path / "plan.json"
     args = ["plan", str(EXPT), str(refl), "--snapshot-exposure", "0.0026"]
     args += ["--flux", f"{_insulin_flux():.6g}", "--beam", "50", "50", "--json", str(out)]
+    args += ["--dose-model", "analytic", "--oscillation", "0.1"]
     assert main(args) == 0
     text = capsys.readouterr().out
     assert "Native plan" in text and "PLACEHOLDER" in text
+    assert "0.1° per image (fixed)" in text
     doc = json.loads(out.read_text())
     assert doc["schema"] == "rapd3-strategy/plan/1"
     assert doc["dose"]["source"] == "analytic"
     assert "distance_limits" in doc["hardware"]["placeholders"]
-    assert np.isfinite(doc["plans"]["native"]["dose_mgy"])
+    native = doc["plans"]["native"]
+    assert np.isfinite(native["dose"]["mgy"]) and native["dose"]["source"] == "analytic"
+    assert doc["fixed"] == {"oscillation": 0.1} and native["fixed"] == ["oscillation"]
+    assert native["oscillation"] == 0.1
+    # A fixed set that can't hold together is refused, with the reason.
+    bad = args + ["--range", "0.05"]
+    assert main(bad) == 2
+    assert "wider than the fixed range" in capsys.readouterr().err
+
+
+# Fixed choices.
+
+
+def test_fixed_oscillation_keeps_the_dose_within_the_limit(models):
+    result = plan(models, _snapshot("dials"), _settings(fixed=Fixed(oscillation=0.1)))
+    for p in result.plans.values():
+        assert p.oscillation == 0.1 and p.fixed == ["oscillation"]
+        assert p.dose.value <= p.dose_limit
+        assert p.transmission * p.exposure / 0.1 > 0
+        assert not p.warnings
+
+
+@pytest.fixture(scope="module")
+def costly(models):
+    """Wide images, a long distance and a short range: each costs something."""
+    fixed = Fixed(oscillation=1.0, distance=250.0, range=20.0)
+    return plan(models, _snapshot("dials"), _settings(fixed=fixed))
+
+
+def test_fixed_choices_are_kept_and_their_costs_named(costly):
+    p = costly.plans["native"]
+    assert (p.oscillation, p.distance, p.range) == (1.0, 250.0, 20.0)
+    text = " ".join(p.warnings)
+    assert "spots overlap in rotation" in text
+    assert "resolution lost off the detector" in text
+    assert "incomplete" in text
+    assert sorted(p.fixed) == ["distance", "oscillation", "range"]
+
+
+def test_fixed_photons_over_the_limit_warn(models):
+    """The recorded insulin collection, fixed, at room temperature: over its limit."""
+    fixed = Fixed(oscillation=0.1, range=360.0, exposure=0.0026, transmission=1.0)
+    result = plan(models, _snapshot("dials"), _settings(fixed=fixed, temperature="room"))
+    p = result.plans["native"]
+    assert p.dose.value == pytest.approx(1.0, rel=1e-6)
+    assert p.exposure == 0.0026 and p.transmission == 1.0
+    assert any("dose over the limit" in w for w in p.warnings)
+    assert "fixed exposure and transmission" in p.limited_by
+
+
+def test_fixed_values_outside_the_hardware_warn(models):
+    fixed = Fixed(exposure=0.001, oscillation=0.2)
+    result = plan(models, _snapshot("dials"), _settings(fixed=fixed))
+    text = " ".join(result.plans["native"].warnings)
+    assert "shorter than the hardware's" in text and "faster than its" in text
+
+
+@pytest.mark.parametrize(
+    "fixed, reason",
+    [
+        (Fixed(oscillation=2.0, range=1.0), "wider than the fixed range"),
+        (Fixed(transmission=1.5), "at most 1"),
+        (Fixed(range=400.0), "more than a full turn"),
+        (Fixed(exposure=0.0), "above 0"),
+    ],
+)
+def test_impossible_fixed_sets_are_refused(models, fixed, reason):
+    with pytest.raises(ValueError, match=reason):
+        plan(models, _snapshot("dials"), _settings(fixed=fixed))
+
+
+# RADDOSE-3D: only where it can run (CI has no Java).
+
+RD = Raddose3d()
+needs_raddose = pytest.mark.skipif(
+    isinstance(RD.locate(), str), reason="RADDOSE-3D not available (set RADDOSE3D_JAR)"
+)
+CELL = (78.07, 78.07, 78.07, 90.0, 90.0, 90.0)
+
+
+@needs_raddose
+@pytest.mark.parametrize(
+    "beam, crystal",
+    [
+        (Beam(1e12, (50, 50)), Crystal((50, 50, 50))),  # matched, top hat
+        (Beam(1e12, (50, 50), "gaussian"), Crystal((50, 50, 50))),  # matched, Gaussian
+        (Beam(1e12, (100, 100)), Crystal((30, 30, 30))),  # crystal smaller than the beam
+        (Beam(1e12, (100, 100), "gaussian"), Crystal((30, 30, 30))),
+        (Beam(1e12, (20, 20)), Crystal((100, 100, 50))),  # larger than the beam, top hat
+        (Beam(1e12, (50, 50)), Crystal((50, 200, 200))),  # thick
+    ],
+)
+def test_raddose_agrees_with_the_closed_form_without_rotation(beam, crystal):
+    r = run_raddose(RD, beam, crystal, 12.4, CELL, 0.0)
+    assert r.last_dwd == pytest.approx(dose_rate(beam, crystal, 12.4), rel=0.06)
+
+
+@needs_raddose
+def test_raddose_rotation_spreads_the_dose_of_a_large_crystal():
+    """Turning a crystal larger than the beam brings new volume in: the closed form, which
+    ignores that, overestimates."""
+    beam, crystal = Beam(1e12, (20, 20)), Crystal((100, 100, 50))
+    turned = run_raddose(RD, beam, crystal, 12.4, CELL, 90.0)
+    assert turned.last_dwd < 0.6 * dose_rate(beam, crystal, 12.4)
+    assert turned.max > 0.9 * dose_rate(beam, crystal, 12.4)
+
+
+@needs_raddose
+def test_raddose_repeats_with_its_seed():
+    beam, crystal = Beam(1e12, (20, 20), "gaussian"), Crystal((60, 60, 40))
+    a = run_raddose(RD, beam, crystal, 12.4, CELL, 30.0)
+    b = run_raddose(RD, beam, crystal, 12.4, CELL, 30.0)
+    assert a == b
+
+
+@needs_raddose
+def test_insulin_with_raddose(models):
+    """The recorded collection, fixed, through RADDOSE-3D: about 0.92 MGy where the closed
+    form, calibrated to 1 MGy, gives 1."""
+    fixed = Fixed(oscillation=0.1, range=360.0, exposure=0.0026, transmission=1.0)
+    result = plan(models, _snapshot("dials"), _settings(fixed=fixed, dose_model="raddose3d"))
+    assert result.dose_source == "raddose3d"
+    d = result.plans["anomalous"].dose
+    assert d.source == "raddose3d" and d.analytic == pytest.approx(1.0, rel=1e-6)
+    assert 0.85 < d.value < 0.98
+    assert d.average_dwd < d.value < d.max
+
+
+def test_dose_falls_back_without_raddose(models, tmp_path):
+    missing = Raddose3d(jar=str(tmp_path / "none.jar"))
+    result = plan(models, _snapshot("dials"), _settings(dose_model="auto", raddose3d=missing))
+    assert result.dose_source == "analytic"
+    assert result.plans["native"].dose.source == "analytic"
+    assert any("closed form" in w for w in result.warnings)
+    with pytest.raises(ValueError, match="RADDOSE-3D was asked for"):
+        plan(models, _snapshot("dials"), _settings(dose_model="raddose3d", raddose3d=missing))

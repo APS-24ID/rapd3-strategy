@@ -213,8 +213,9 @@ The output is a native plan and an anomalous plan, each saying what limited it.
 
 ### Stage 3 results (2026-12-20)
 
-First version: `plan` (`src/rapd3_strategy/plan.py`) and an analytic dose
-(`src/rapd3_strategy/dose.py`); RADDOSE-3D not yet (its download needs its own ask).
+First version: `plan` (`src/rapd3_strategy/plan.py`), an analytic dose
+(`src/rapd3_strategy/dose.py`) and, added the next day, RADDOSE-3D 5.1.1113 run as a
+separate program (`src/rapd3_strategy/raddose.py`) and user-fixed choices.
 
 - **Dose:** fluence over the irradiated face × photon energy × photoelectric mass
   absorption (from f'' by Cromer & Liberman, via gemmi) × the attenuation through the
@@ -244,7 +245,28 @@ First version: `plan` (`src/rapd3_strategy/plan.py`) and an analytic dose
 - **Placeholders** until NE-CAT supplies them: distance limits 100–1000 mm, shortest
   exposure 0.002 s, goniometer 90°/s, strongest attenuation 0.001, finest oscillation
   0.01°. Marked in the printed plan and in the JSON's `hardware.placeholders`.
-- **Not done yet:** RADDOSE-3D and the diffraction-weighted dose; Compton and escape terms;
+- **RADDOSE-3D** (2026-12-20): found through `RADDOSE3D_JAR` and `RADDOSE3D_JAVA` or
+  settings, never bundled; run once per wedge at a nominal exposure with a fixed seed
+  (0.1–0.7 s a run); the plan falls back to the closed form, and says so, when it is
+  missing or fails. Conventions: its beam is along z and the crystal turns about y, so our
+  (along the spindle, across it, along the beam) is its (y, x, z); its flux is the flux
+  after collimation, so a top hat is written as a collimated beam and a Gaussian as
+  uncollimated. The dose compared with limits is its diffraction-weighted dose at the end
+  of the wedge: equal to the average dose for an even beam, and meaningful for a Gaussian
+  beam (whose tails reach the whole crystal, making the exposed-region average tiny) and
+  for a crystal larger than the beam. Against the closed form: within 6% wherever the
+  beam covers the crystal evenly (top hat or Gaussian, crystal smaller or matched, thick,
+  7–18 keV); the closed form is 9% high for the insulin sweep (corners swing out of a
+  matched beam as the cube turns), 2.5× high for a crystal larger than the beam turned 90°,
+  and 1.35× high at the centre of a small Gaussian beam on a large crystal. So the
+  insulin's recorded collection is 0.92 MGy by RADDOSE-3D, where the record says 1 MGy.
+- **Fixed choices** (2026-12-20): oscillation, distance, start, range, exposure and
+  transmission (`Fixed` in `PlanSettings`; the CLI's options of the same names). The rest
+  is solved around them; costs are warned of (spots overlapping in rotation or on the
+  detector, resolution off the edge, incomplete data, dose over the limit, outside the
+  hardware); impossible sets are refused. The dose limit stays a limit, not a fixed value:
+  a fixed exposure and transmission that exceed it are kept, with a warning.
+- **Not done yet:** Compton and escape terms in the closed form;
   a collection-time limit (a weak beam gives long exposures); the count-rate cap; frames
   strong enough to refine; separate anomalous signal (the anomalous plan is predicted as
   merged data); a crystal larger than the beam rotating new volume into it; more than one
@@ -439,7 +461,7 @@ Its summary is a new `characterise/1` in rapd3's contract.
 | M2 | Input spike (done 2026-12-19, for 1° wedges) | 1° and 2° wedges integrated by DIALS and mxi; `.refl` reader works on both; partiality handling decided |
 | M3 | Stage 2 (first version 2026-12-19) | Synthetic recovery and self-check tests pass; insulin snapshot resolution within 0.15 Å of the full reduction |
 | M4 | Benchmark v1 (alongside M1–M3) | Tiers A–C frozen, privately held; the harness writes a report |
-| M5 | Dose (analytic fallback first version 2026-12-20) | RADDOSE-3D example reproduced; fallback within 25% |
+| M5 | Dose (RADDOSE-3D and fallback, first version 2026-12-20) | RADDOSE-3D example reproduced; fallback within 25% (within 6% for an even beam; not for a crystal larger than the beam) |
 | M6 | Exposure and `plan` (first version 2026-12-20) | Native and anomalous plans; limits never exceeded; a full run under 5 s |
 | M7 | Kappa | Kappa and phi choice, and second sweeps, within the goniometer's limits |
 | M8 | rapd3 integration | Wrappers, `characterise` pipeline and summary |

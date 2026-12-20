@@ -15,9 +15,10 @@ from . import __version__
 from .dose import DoseLimits
 from .geometry import POLICIES, GeometryResult, Settings, geometry, to_json
 from .model import read_experiments
-from .plan import Hardware, PlanResult, PlanSettings, plan
+from .plan import DOSE_MODELS, Fixed, Hardware, PlanResult, PlanSettings, plan
 from .plan import to_json as plan_json
 from .predict import Recording
+from .raddose import ENV_JAR, ENV_JAVA, Raddose3d
 from .reflections_io import read_reflections
 from .resolution import ResolutionResult, resolution
 from .resolution import Settings as ResolutionSettings
@@ -225,35 +226,61 @@ def _resolution(args: argparse.Namespace) -> int:
     return 0
 
 
-def _mgy(x: float | None) -> str:
-    return f"{x:.2g} MGy" if x is not None else "not computed (no flux)"
+def _dose(p) -> str:
+    d = p.dose
+    if d is None:
+        return "not computed (no flux)"
+    text = f"{d.value:.3g} MGy"
+    if d.source == "raddose3d":
+        text += (
+            f" (RADDOSE-3D, diffraction-weighted at the end; wedge average {d.average_dwd:.3g}, "
+            f"max {d.max:.3g}; closed form {d.analytic:.3g})"
+        )
+    else:
+        text += " (closed form)"
+    if p.dose_limit is not None:
+        text += f"; limit {p.dose_limit:.3g} MGy: {p.dose_limit_basis}"
+    return text
 
 
 def format_plan(result: PlanResult) -> str:
     ps = result.settings
     hw = ps.hardware
     lines = []
-    if result.dose_rate is not None:
+    if result.dose_source == "raddose3d":
         lines.append(
-            f"Dose rate at full transmission: {result.dose_rate / 1e6:.3g} MGy/s "
-            f"({result.energy_kev:.2f} keV; analytic estimate, see docs/plan.md)"
+            f"Dose from RADDOSE-3D {result.raddose3d_version} ({result.energy_kev:.2f} keV)"
+        )
+    elif result.dose_source == "analytic":
+        lines.append(
+            f"Dose from the closed form: {result.dose_rate / 1e6:.3g} MGy/s at full "
+            f"transmission ({result.energy_kev:.2f} keV)"
         )
     lines.append(f"Falloff B from the snapshot: {result.resolution.falloff.b:.1f} Å²")
     for mode, p in result.plans.items():
+
+        def fix(name, text, p=p):
+            return text + (" (fixed)" if name in p.fixed else "")
+
         lines += [
             "",
             f"{mode.capitalize()} plan ({p.symmetry}):",
-            f"  start {p.start:g}°, range {p.range:g}°, {p.oscillation:g}° per image, "
-            f"{p.images} images",
-            f"  exposure {p.exposure:.4g} s per image at {100 * p.transmission:.3g}% transmission"
-            f", {p.time:.1f} s in all",
-            f"  detector distance {p.distance:.0f} mm",
-            f"  dose {_mgy(p.dose)}"
-            + (
-                f" (limit {p.dose_limit:.3g} MGy: {p.dose_limit_basis})"
-                if p.dose_limit is not None
-                else ""
+            "  "
+            + ", ".join(
+                [
+                    fix("start", f"start {p.start:g}°"),
+                    fix("range", f"range {p.range:g}°"),
+                    fix("oscillation", f"{p.oscillation:g}° per image"),
+                    f"{p.images} images",
+                ]
             ),
+            "  "
+            + fix("exposure", f"exposure {p.exposure:.4g} s per image")
+            + " at "
+            + fix("transmission", f"{100 * p.transmission:.3g}% transmission")
+            + f", {p.time:.1f} s in all",
+            "  " + fix("distance", f"detector distance {p.distance:.0f} mm"),
+            f"  dose {_dose(p)}",
             f"  predicted: merged <I/sigma> = {result.resolution.settings.isigma:g} at "
             f"{_d(p.isigma_limit)}, CC1/2 = {result.resolution.settings.cc_half:g} at "
             f"{_d(p.cc_half_limit)}",
@@ -262,6 +289,7 @@ def format_plan(result: PlanResult) -> str:
             "  limited by: " + ", ".join(p.limited_by),
         ]
         lines += [f"  note: {n}" for n in p.notes]
+        lines += [f"  warning: {w}" for w in p.warnings]
     lines += [
         "",
         "PLACEHOLDER hardware limits, until NE-CAT supplies its own: "
@@ -282,6 +310,14 @@ def _plan(args: argparse.Namespace) -> int:
         min_transmission=args.min_transmission,
         min_oscillation=args.min_oscillation,
     )
+    fixed = Fixed(
+        oscillation=args.oscillation,
+        distance=args.distance,
+        start=args.start,
+        range=args.range,
+        exposure=args.exposure,
+        transmission=args.transmission,
+    )
     settings = PlanSettings(
         flux=args.flux,
         beam_um=tuple(args.beam) if args.beam else None,
@@ -291,17 +327,26 @@ def _plan(args: argparse.Namespace) -> int:
         solvent_fraction=args.solvent,
         snapshot_exposure=args.snapshot_exposure,
         snapshot_transmission=args.snapshot_transmission,
+        dose_model=args.dose_model,
+        raddose3d=Raddose3d(
+            jar=args.raddose3d_jar, java=args.raddose3d_java, seed=args.raddose3d_seed
+        ),
         temperature=args.temperature,
         limits=DoseLimits(override=args.dose_limit),
         b_per_mgy=args.b_per_mgy,
         aim=args.aim,
         multiplicity=args.multiplicity,
+        fixed=fixed,
         hardware=hw,
         space_group=args.space_group,
         policy=args.policy,
         stage2=ResolutionSettings(intensities=args.intensities, probe=0.6),
     )
-    result = plan(models, read_reflections(args.refl), settings)
+    try:
+        result = plan(models, read_reflections(args.refl), settings)
+    except ValueError as e:
+        print(f"rapd3-strategy plan: {e}", file=sys.stderr)
+        return 2
     print(format_plan(result))
     doc = plan_json(result, {"expt": Path(args.expt).name, "refl": Path(args.refl).name})
     Path(args.json).write_text(json.dumps(doc, indent=1) + "\n")
@@ -477,6 +522,24 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--b-per-mgy", type=float, default=1.0, help="rise in B with dose, Å²/MGy (1)")
     q.add_argument("--aim", type=float, help="spend only the dose that reaches this, Å")
     q.add_argument("--multiplicity", type=float, default=3.5, help="native multiplicity aim (3.5)")
+    q.add_argument(
+        "--dose-model",
+        choices=DOSE_MODELS,
+        default="auto",
+        help="auto (RADDOSE-3D when it can run, else the closed form), raddose3d or analytic",
+    )
+    q.add_argument("--raddose3d-jar", help=f"RADDOSE-3D's jar (default: ${ENV_JAR})")
+    q.add_argument("--raddose3d-java", help=f"java to run it (default: ${ENV_JAVA}, else java)")
+    q.add_argument("--raddose3d-seed", type=int, default=1, help="its random seed (1)")
+    x = p.add_argument_group(
+        "fixed choices (the plan solves the rest around them, and warns of their cost)"
+    )
+    x.add_argument("--oscillation", type=float, help="degrees per image")
+    x.add_argument("--distance", type=float, help="detector distance, mm")
+    x.add_argument("--start", type=float, help="start angle, degrees")
+    x.add_argument("--range", type=float, help="total rotation, degrees")
+    x.add_argument("--exposure", type=float, help="s per image")
+    x.add_argument("--transmission", type=float, help="0 to 1")
     h = p.add_argument_group("hardware (PLACEHOLDERS until NE-CAT supplies its own)")
     h.add_argument(
         "--distance-limits",

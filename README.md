@@ -12,8 +12,8 @@ reading mxi's `.rflx` reflection files also needs h5py and hdf5plugin
 (`pip install 'rapd3-strategy[rflx]'`).
 
 **Status:** stage 1, the geometry, works; stage 2, resolution and detector distance, works
-and is checked against one crystal; stage 3, exposure and dose, has a first version with a
-closed-form dose estimate. The beamline's hardware limits are placeholders until NE-CAT
+and is checked against one crystal; stage 3, exposure and dose, has a first version, with
+the dose from RADDOSE-3D where it is installed and from a closed form otherwise. The beamline's hardware limits are placeholders until NE-CAT
 supplies its own.
 
 ## Test data
@@ -40,8 +40,9 @@ file was made. Please cite the dataset if you use them.
    detector distance that records it.
 3. **Exposure and dose** (first version). Oscillation, total rotation, the dose to spend
    within a dose limit, and the exposure and transmission that deliver it, for a native
-   and an anomalous plan. The dose is a closed-form estimate for now;
-   [RADDOSE-3D](https://github.com/GarmanGroup/RADDOSE-3D) is a later step.
+   and an anomalous plan, around any choices the user fixes. The dose comes from
+   [RADDOSE-3D](https://github.com/GarmanGroup/RADDOSE-3D) when it is installed (it is
+   run as a separate program, never bundled), else from a closed form.
 
 Each stage is checked against the strategies RAPD 2 recorded from BEST at NE-CAT. The
 full plan, with decisions taken so far, is in [docs/plan.md](docs/plan.md).
@@ -203,16 +204,35 @@ distance stage 2 chose, then:
 5. If the resolution moved, the distance and range are worked out once more.
 
 The beam and crystal come from the collection stream: `--flux` (photons/s at the sample at
-full transmission), `--beam W H` (µm; `--beam-profile tophat` or `gaussian`), `--crystal X Y
-Z` (µm; default matched to the beam), `--energy` (default the snapshot's) and the snapshot's
+full transmission), `--beam W H` (µm along and across the spindle; `--beam-profile tophat`
+or `gaussian`, W and H then its FWHM), `--crystal X Y Z` (µm along the spindle, across it,
+and along the beam; default matched to the beam), `--energy` (default the snapshot's) and the snapshot's
 own `--snapshot-exposure` and `--snapshot-transmission`. Without a flux no dose is computed
 and the plan keeps the snapshot's photons per degree.
 
-**Dose.** The average dose over the irradiated volume, from the fluence, the photon
-energy and the crystal's photoelectric absorption (from its elements' f'', for protein
-and water in the solvent fraction given), with the attenuation through its depth. Compton
-scattering, photoelectron escape and fluorescence escape are left out: an estimate,
-marked `source: analytic`.
+**Fixed choices.** `--oscillation`, `--distance`, `--start`, `--range`, `--exposure` and
+`--transmission` fix a choice; the plan solves the rest around it (in the API, `Fixed` in
+`PlanSettings`, so the collection stream can set them too). A fixed 0.1° oscillation still
+gets the exposure and transmission that keep the dose within its limit. Fixed values are
+marked `(fixed)` in the printed plan and listed in the JSON, and kept even when they cost
+something, with a warning naming the cost: spots overlapping in rotation or on the
+detector, resolution lost off the detector's edge, data left incomplete, a dose over the
+limit, or a value outside the hardware's limits. Values that cannot hold together (an
+oscillation wider than the range, a transmission above 1, a range over a full turn, a
+value of 0) are refused with the reason.
+
+**Dose.** With `--dose-model auto` (the default), from
+[RADDOSE-3D](https://github.com/GarmanGroup/RADDOSE-3D) (Zeldin, Gerstel & Garman 2013;
+Bury et al. 2018) when it can run, else from the closed form; the output says which.
+RADDOSE-3D is AGPL and is never bundled: give its jar with `--raddose3d-jar` or
+`RADDOSE3D_JAR`, and java with `--raddose3d-java` or `RADDOSE3D_JAVA` (default `java` on
+the PATH). It runs once per plan's wedge with a fixed seed (`--raddose3d-seed`, 1), so runs
+repeat, and the dose compared with the limit is its diffraction-weighted dose at the end of
+the wedge, with the wedge's average and the maximum alongside. The closed form gives the
+average dose over the irradiated volume from the fluence, the photon energy and the
+crystal's photoelectric absorption (from its elements' f'', for protein and water in the
+solvent fraction given), with the attenuation through its depth; it leaves out Compton
+scattering, escape and the crystal turning in the beam.
 
 **Dose limits**, each a setting (`--dose-limit` overrides):
 
@@ -276,6 +296,26 @@ when the dose moves the resolution and the distance and range are redone.
   CC½ = 0.3 at 1.28 Å (DIALS snapshot) or 1.29 Å (mxi) against 1.26 Å recorded. On the
   same 1 MGy the native plan, 32° to multiplicity 3.6, reaches 1.30–1.31 Å: the dose is
   the budget, not the range.
+- **RADDOSE-3D against the closed form** (5.1.1113; 1e12 photons/s, 12.4 keV unless
+  given; the closed form's dose over RADDOSE-3D's diffraction-weighted dose at the end):
+
+  | Case | Ratio |
+  | --- | --- |
+  | insulin: top hat matched to a 50 µm crystal, 13 keV, 360° | 1.09 |
+  | the same over the native plan's 32° | 1.06 |
+  | top hat matched to a 50 µm cube, still | 1.03 |
+  | Gaussian matched to a 50 µm cube, still | 0.96 |
+  | 30 µm crystal in a 100 µm beam, top hat / Gaussian, still | 1.03 / 1.03 |
+  | 100 × 100 × 50 µm crystal in a 20 µm top hat, still | 1.03 |
+  | the same turned 90° | 2.48 |
+  | the same in a 20 µm Gaussian, still | 1.35 |
+  | 50 µm beam on a 200 µm-thick crystal | 1.03 |
+  | 7 keV / 18 keV | 1.00 / 1.05 |
+
+  Within 6% wherever the beam covers the crystal evenly; the closed form overestimates a
+  crystal larger than the beam that turns new volume into it, and the centre of a Gaussian
+  beam's footprint. The tests repeat this where RADDOSE-3D is installed and skip it
+  otherwise (CI has no RADDOSE-3D).
 - **Dose against references:** photoelectric absorption of water within 4–5% of NIST's
   energy absorption at 10–20 keV (the rest is Compton scattering); 2560 photons/µm² per Gy
   at 12.4 keV in a protein crystal, against Holton's rule of thumb of about 2000.

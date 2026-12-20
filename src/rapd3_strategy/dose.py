@@ -79,13 +79,13 @@ def mass_absorption(fractions: dict[str, float], energy_kev: float) -> float:
 @dataclass(frozen=True)
 class Beam:
     flux: float  # photons per second at the sample, at full transmission
-    size_um: tuple[float, float]  # horizontal, vertical: full widths (FWHM for a Gaussian)
+    size_um: tuple[float, float]  # along the spindle, across it: full widths (FWHM if Gaussian)
     profile: str = "tophat"  # or "gaussian"
 
 
 @dataclass(frozen=True)
 class Crystal:
-    size_um: tuple[float, float, float]  # horizontal, vertical, and along the beam
+    size_um: tuple[float, float, float]  # along the spindle, across it, along the beam
     composition: Composition = Composition()
 
 
