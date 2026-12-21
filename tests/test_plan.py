@@ -145,10 +145,54 @@ def test_plans_keep_within_limits(models):
             assert p.oscillation / p.exposure <= hw.max_speed + 1e-9
             assert p.oscillation >= hw.min_oscillation
             assert hw.distance_limits[0] <= p.distance <= hw.distance_limits[1]
+            assert p.time <= hw.max_time * (1 + 1e-9)
     weak = results[_insulin_flux() / 1000]
     assert "full transmission" in weak.plans["native"].limited_by
-    # A weak beam: full transmission and long exposures (no time limit yet).
-    assert weak.plans["native"].exposure > 1.0
+
+
+# The collection-time limit.
+
+
+def test_weak_beam_is_held_to_the_time_limit(models):
+    """Without a limit, a beam 1000 times weaker plans an hour; with the default 300 s
+    it stays within it, at full transmission, on less dose."""
+    weak = _insulin_flux() / 1000
+    free = plan(models, _snapshot("dials"), _settings(flux=weak, hardware=Hardware(max_time=None)))
+    held = plan(models, _snapshot("dials"), _settings(flux=weak))
+    assert free.plans["anomalous"].time > 3000
+    for mode, p in held.plans.items():
+        assert p.time <= 300.0 * (1 + 1e-9)
+        assert p.transmission == 1.0
+        assert p.dose.value < free.plans[mode].dose.value
+        assert any("time limit allows" in n for n in p.notes)
+
+
+def test_too_many_images_are_widened_to_fit_the_time(models):
+    """9000 images of 0.04 degrees at the fastest frames take 18 s: to fit 10 s, wider."""
+    result = plan(models, _snapshot("dials"), _settings(hardware=Hardware(max_time=10.0)))
+    p = result.plans["anomalous"]
+    assert p.time <= 10.0 * (1 + 1e-9) and p.oscillation > 0.04
+    assert any("keep within the time limit" in n for n in p.notes)
+    assert not p.warnings
+
+
+def test_fixed_exposure_over_the_time_limit_warns(models):
+    fixed = Fixed(exposure=0.05, oscillation=0.1)
+    hw = Hardware(max_time=60.0)
+    result = plan(models, _snapshot("dials"), _settings(fixed=fixed, hardware=hw))
+    p = result.plans["anomalous"]
+    assert p.exposure == 0.05 and p.time == pytest.approx(180.0)
+    assert any("over the collection-time limit" in w and "fixed exposure" in w for w in p.warnings)
+
+
+def test_no_flux_is_held_to_the_time_limit(models):
+    ps = PlanSettings(
+        snapshot_exposure=0.0026, dose_model="analytic", hardware=Hardware(max_time=5.0)
+    )
+    result = plan(models, _snapshot("dials"), ps)
+    p = result.plans["anomalous"]
+    assert p.time <= 5.0 * (1 + 1e-9)
+    assert "collection time" in p.limited_by and p.photons_per_degree < 1.0
 
 
 def test_no_flux_keeps_the_snapshots_photons(models):
@@ -185,6 +229,8 @@ def test_cli(tmp_path, capsys):
     assert doc["schema"] == "rapd3-strategy/plan/1"
     assert doc["dose"]["source"] == "analytic"
     assert "distance_limits" in doc["hardware"]["placeholders"]
+    assert "max_time" in doc["hardware"]["placeholders"]
+    assert doc["hardware"]["max_time"] == 300.0
     native = doc["plans"]["native"]
     assert np.isfinite(native["dose"]["mgy"]) and native["dose"]["source"] == "analytic"
     assert doc["fixed"] == {"oscillation": 0.1} and native["fixed"] == ["oscillation"]

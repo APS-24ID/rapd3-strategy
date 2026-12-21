@@ -201,7 +201,11 @@ distance stage 2 chose, then:
 4. **Exposure and transmission:** the shortest exposure the hardware allows, attenuated to
    deliver that dose; full transmission and longer exposures if the beam is too weak; wider
    images if it is too strong even fully attenuated.
-5. If the resolution moved, the distance and range are worked out once more.
+5. **Collection time:** at most 300 s a plan (`--max-time`; 0 for no limit). A weak beam
+   gets the dose that fits in that time; too many images for the fastest frame rate get
+   wider ones, as far as keeps spots apart. A fixed exposure or oscillation that runs over
+   is kept, with a warning.
+6. If the resolution moved, the distance and range are worked out once more.
 
 The beam and crystal come from the collection stream: `--flux` (photons/s at the sample at
 full transmission), `--beam W H` (µm along and across the spindle; `--beam-profile tophat`
@@ -243,9 +247,10 @@ scattering, escape and the crystal turning in the beam.
 | Room temperature | 0.2 MGy | room-temperature half-doses of 0.1–0.4 MGy (Leal et al. 2013) |
 
 **Hardware: placeholders.** The detector distance limits (100–1000 mm), the shortest
-exposure (0.002 s), the goniometer's top speed (90°/s), the strongest attenuation (0.001)
-and the finest oscillation (0.01°) are placeholders until NE-CAT supplies its own; the
-printed plan and the JSON (`hardware.placeholders`) say so. Each has an option.
+exposure (0.002 s), the goniometer's top speed (90°/s), the strongest attenuation (0.001),
+the finest oscillation (0.01°) and the collection-time limit (300 s) are placeholders
+until NE-CAT supplies its own; the printed plan and the JSON (`hardware.placeholders`) say
+so. Each has an option.
 
 It writes `strategy_plan.json` (schema `rapd3-strategy/plan/1`). A run takes 2.5 s, or 5 s
 when the dose moves the resolution and the distance and range are redone.

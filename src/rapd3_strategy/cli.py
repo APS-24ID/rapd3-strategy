@@ -295,7 +295,8 @@ def format_plan(result: PlanResult) -> str:
         "PLACEHOLDER hardware limits, until NE-CAT supplies its own: "
         f"distance {hw.distance_limits[0]:g}-{hw.distance_limits[1]:g} mm, "
         f"exposure from {hw.min_exposure:g} s, goniometer to {hw.max_speed:g}°/s, "
-        f"transmission from {hw.min_transmission:g}, oscillation from {hw.min_oscillation:g}°",
+        f"transmission from {hw.min_transmission:g}, oscillation from {hw.min_oscillation:g}°, "
+        + (f"at most {hw.max_time:g} s a plan" if hw.max_time is not None else "no time limit"),
     ]
     lines += [f"warning: {w}" for w in result.warnings]
     return "\n".join(lines)
@@ -309,6 +310,7 @@ def _plan(args: argparse.Namespace) -> int:
         max_speed=args.max_speed,
         min_transmission=args.min_transmission,
         min_oscillation=args.min_oscillation,
+        max_time=args.max_time if args.max_time > 0 else None,
     )
     fixed = Fixed(
         oscillation=args.oscillation,
@@ -554,6 +556,12 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("--min-transmission", type=float, default=hw0.min_transmission, help="(0.001)")
     h.add_argument(
         "--min-oscillation", type=float, default=hw0.min_oscillation, help="degrees (0.01)"
+    )
+    h.add_argument(
+        "--max-time",
+        type=float,
+        default=hw0.max_time,
+        help="collection time a plan may take, s (300; 0 for no limit)",
     )
     p.add_argument("--json", default="strategy_plan.json", help="JSON output (strategy_plan.json)")
     p.set_defaults(func=_plan)

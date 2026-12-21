@@ -62,6 +62,7 @@ class Hardware:
     max_speed: float = 90.0  # degrees per second the goniometer turns
     min_transmission: float = 0.001
     min_oscillation: float = 0.01  # degrees
+    max_time: float | None = 300.0  # s a plan may take; None for no limit
     oscillation_step: float = 0.01  # oscillations are multiples of this
     placeholders: tuple[str, ...] = (
         "distance_limits",
@@ -69,6 +70,7 @@ class Hardware:
         "max_speed",
         "min_transmission",
         "min_oscillation",
+        "max_time",
     )
 
 
@@ -501,6 +503,12 @@ def plan(models: list[Model], refl: Reflections, settings: PlanSettings) -> Plan
             width = images * osc
             limit = basis = None
             dose_notes = []
+            # The most photons per degree the time limit allows, at the highest
+            # transmission allowed (with a fixed exposure, the time is fixed instead).
+            g_time = None
+            if hw.max_time is not None and fx.exposure is None:
+                top = fx.transmission if fx.transmission is not None else 1.0
+                g_time = top * hw.max_time / (snap_per_degree * width)
             if photons_fixed:
                 g = fx.transmission * fx.exposure / osc / snap_per_degree
                 b_extra = 0.0
@@ -511,15 +519,27 @@ def plan(models: list[Model], refl: Reflections, settings: PlanSettings) -> Plan
                 t = _predict(res, start, width, osc, g, b_extra)
                 why = "fixed exposure and transmission"
             elif rates is None:
-                t = _predict(res, start, width, osc, 1.0, 0.0)
+                g = 1.0
                 why = "no flux: the snapshot's photons per degree"
+                if g_time is not None and g_time < 1.0:
+                    g, why = g_time, "collection time"
+                t = _predict(res, start, width, osc, g, 0.0)
             else:
                 per_g = rates.rate(width) * snap_per_degree * width / 1e6  # MGy at g = 1
                 limit, basis = ps.limits.limit(d, mode, ps.temperature)
                 for _ in range(3):
+                    timed = g_time is not None and g_time * per_g < limit
+                    spend = g_time * per_g if timed else limit
                     t, why, dose_notes = _choose_dose(
-                        res, start, width, osc, per_g, limit, ps, d_floor
+                        res, start, width, osc, per_g, spend, ps, d_floor
                     )
+                    if timed and why == "dose limit":
+                        why = "collection time"
+                    if timed:
+                        dose_notes.append(
+                            f"the {hw.max_time:g} s time limit allows at most {spend:.2g} MGy, "
+                            f"under the {limit:.3g} MGy dose limit"
+                        )
                     new_limit, new_basis = ps.limits.limit(t.d or d_floor, mode, ps.temperature)
                     if abs(new_limit - limit) < 0.01 * limit:
                         break
@@ -543,6 +563,27 @@ def plan(models: list[Model], refl: Reflections, settings: PlanSettings) -> Plan
         if osc != osc_before:
             images = max(1, int(np.ceil(width / osc - 1e-6)))
             width = images * osc
+        time_notes = []
+        if (
+            hw.max_time is not None
+            and exposure * images > hw.max_time * (1 + 1e-6)
+            and fx.exposure is None
+            and fx.oscillation is None
+        ):
+            # Too many images even at the fastest frames: fewer, wider ones, as far as
+            # keeps spots apart in rotation.
+            want = width * hw.min_exposure / hw.max_time
+            wide = min(max(osc, _oscillation_cap(model, new_d)), want)
+            wide = max(osc, np.ceil(wide / hw.oscillation_step - 1e-9) * hw.oscillation_step)
+            if wide > osc + 1e-9:
+                osc, exposure, trans, more_limited, more_notes = _deliver(
+                    per_degree, float(wide), _oscillation_cap(model, new_d), ps
+                )
+                images = max(1, int(np.ceil(width / osc - 1e-6)))
+                width = images * osc
+                limited.extend(x for x in more_limited if x not in limited)
+                time_notes.append(f"images widened to {osc:g}° to keep within the time limit")
+        notes.extend(time_notes)
         g = trans * exposure / osc / snap_per_degree
         dose = None
         if rates is not None:
@@ -606,6 +647,19 @@ def plan(models: list[Model], refl: Reflections, settings: PlanSettings) -> Plan
                 + ("" if fx.names() else ": the beam can't be attenuated enough")
             )
         costs.extend(_hardware_warnings(fx, osc, exposure, trans, hw))
+        if hw.max_time is not None and exposure * images > hw.max_time * (1 + 1e-6):
+            if fx.exposure is not None:
+                cause = "the fixed exposure"
+            elif width / hw.max_speed > hw.max_time:
+                cause = "the goniometer's top speed"
+            elif fx.oscillation is not None:
+                cause = "the fixed oscillation, at the fastest frame rate"
+            else:
+                cause = "the fastest frame rate, with images as wide as spots allow"
+            costs.append(
+                f"over the collection-time limit: {exposure * images:.0f} s against "
+                f"{hw.max_time:g} s, set by {cause}"
+            )
         plans[mode] = Plan(
             mode=mode,
             start=float(start),
@@ -689,6 +743,7 @@ def to_json(result: PlanResult, inputs: dict | None = None) -> dict:
             "max_speed": hw.max_speed,
             "min_transmission": hw.min_transmission,
             "min_oscillation": hw.min_oscillation,
+            "max_time": hw.max_time,
             "placeholders": list(hw.placeholders),
         },
         "falloff_b": result.resolution.falloff.b,

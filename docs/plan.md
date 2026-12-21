@@ -244,7 +244,8 @@ separate program (`src/rapd3_strategy/raddose.py`) and user-fixed choices.
   27 GB, and its own ask.
 - **Placeholders** until NE-CAT supplies them: distance limits 100–1000 mm, shortest
   exposure 0.002 s, goniometer 90°/s, strongest attenuation 0.001, finest oscillation
-  0.01°. Marked in the printed plan and in the JSON's `hardware.placeholders`.
+  0.01°, collection time 300 s. Marked in the printed plan and in the JSON's
+  `hardware.placeholders`.
 - **RADDOSE-3D** (2026-12-20): found through `RADDOSE3D_JAR` and `RADDOSE3D_JAVA` or
   settings, never bundled; run once per wedge at a nominal exposure with a fixed seed
   (0.1–0.7 s a run); the plan falls back to the closed form, and says so, when it is
@@ -278,8 +279,13 @@ separate program (`src/rapd3_strategy/raddose.py`) and user-fixed choices.
   detector, resolution off the edge, incomplete data, dose over the limit, outside the
   hardware); impossible sets are refused. The dose limit stays a limit, not a fixed value:
   a fixed exposure and transmission that exceed it are kept, with a warning.
+- **Collection time** (2026-12-21): at most `max_time` a plan (300 s, a placeholder with
+  the hardware limits). A weak beam's dose is held to what fits in it (noted, and reported
+  as "collection time" when it binds); too many images for the fastest frames are widened,
+  up to the spot-overlap cap; a fixed exposure or oscillation that runs over is kept and
+  warned of. Without flux the snapshot's photons per degree are cut to fit.
 - **Not done yet:** Compton and escape terms in the closed form;
-  a collection-time limit (a weak beam gives long exposures); the count-rate cap; frames
+  the count-rate cap; frames
   strong enough to refine; separate anomalous signal (the anomalous plan is predicted as
   merged data); a crystal larger than the beam rotating new volume into it; more than one
   turn; kappa.
@@ -502,7 +508,7 @@ Its summary is a new `characterise/1` in rapd3's contract.
 5. For M10: how a kind of sample is named, whether the beam intensity is recorded through a
    collection, and how a reference collection is requested at the beamline.
 6. NE-CAT's hardware limits: detector distance, frame rate, goniometer speed, attenuation
-   and oscillation steps (placeholders until then).
+   and oscillation steps, and the collection-time limit (placeholders until then).
 
 ## References
 
