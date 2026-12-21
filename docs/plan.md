@@ -260,6 +260,18 @@ separate program (`src/rapd3_strategy/raddose.py`) and user-fixed choices.
   matched beam as the cube turns), 2.5× high for a crystal larger than the beam turned 90°,
   and 1.35× high at the centre of a small Gaussian beam on a large crystal. So the
   insulin's recorded collection is 0.92 MGy by RADDOSE-3D, where the record says 1 MGy.
+- **RADDOSE-3D's own example** (2026-12-21): its README's insulin example and its other
+  examples publish inputs but no outputs. The only reference numbers are its regression
+  test's (`GoldenRunTest.java`, golden files committed 2026-09-17): a 12 × 10 × 8 µm
+  insulin crystal in a Gaussian beam, with and without photoelectron and fluorescence
+  escape, at seed 20260917. Run through `raddose.run_input`, version 5.1.1113 reproduces
+  both golden rows exactly, every column (`tests/test_raddose_reference.py`, which checks
+  them to the test's own tolerances, 1e-5 and 1e-3 for single-voxel columns). The README's
+  insulin example (100 µm cube, 20 × 70 µm Gaussian beam collimated to 100 µm, 2e12
+  photons/s, 12.1 keV, 90° in 50 s) gives a diffraction-weighted dose of 10.56 MGy at the
+  end (6.27 averaged over the wedge, 5.95 over the whole crystal, 37.5 at most), the same
+  for any seed as it models no escape; the closed form gives 17.8 MGy, at the centre of a
+  small Gaussian beam on a large turning crystal, as expected.
 - **Fixed choices** (2026-12-20): oscillation, distance, start, range, exposure and
   transmission (`Fixed` in `PlanSettings`; the CLI's options of the same names). The rest
   is solved around them; costs are warned of (spots overlapping in rotation or on the
@@ -360,7 +372,7 @@ Proposed thresholds, to be tuned after the first run:
 | 2 | B and resolution recovered from simulated data | ±2 Å², ±0.05 Å |
 | 2 | predicted against achieved resolution (Tier C) | median within 0.15 Å, 90% within 0.3 Å |
 | 2 | resolution and distance against BEST | within 0.2 Å, and 10% or 15 mm, in 80% of cases |
-| 3 | RADDOSE-3D's own example | reproduced |
+| 3 | RADDOSE-3D's own reference runs | reproduced (done: every column, to its own tolerance) |
 | 3 | analytic dose against RADDOSE-3D | within 25% |
 | 3 | predicted against achieved outer-shell I/σ (Tier C) | ratio 0.75–1.33 in 80% of cases |
 | 3 | dose and hardware limits | never exceeded (property test) |
@@ -461,7 +473,7 @@ Its summary is a new `characterise/1` in rapd3's contract.
 | M2 | Input spike (done 2026-12-19, for 1° wedges) | 1° and 2° wedges integrated by DIALS and mxi; `.refl` reader works on both; partiality handling decided |
 | M3 | Stage 2 (first version 2026-12-19) | Synthetic recovery and self-check tests pass; insulin snapshot resolution within 0.15 Å of the full reduction |
 | M4 | Benchmark v1 (alongside M1–M3) | Tiers A–C frozen, privately held; the harness writes a report |
-| M5 | Dose (RADDOSE-3D and fallback, first version 2026-12-20) | RADDOSE-3D example reproduced; fallback within 25% (within 6% for an even beam; not for a crystal larger than the beam) |
+| M5 | Dose (done 2026-12-21) | RADDOSE-3D's reference runs reproduced (done); fallback within 25% (within 6% for an even beam; not for a crystal larger than the beam) |
 | M6 | Exposure and `plan` (first version 2026-12-20) | Native and anomalous plans; limits never exceeded; a full run under 5 s |
 | M7 | Kappa | Kappa and phi choice, and second sweeps, within the goniometer's limits |
 | M8 | rapd3 integration | Wrappers, `characterise` pipeline and summary |

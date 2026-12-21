@@ -316,6 +316,9 @@ when the dose moves the resolution and the distance and range are redone.
   crystal larger than the beam that turns new volume into it, and the centre of a Gaussian
   beam's footprint. The tests repeat this where RADDOSE-3D is installed and skip it
   otherwise (CI has no RADDOSE-3D).
+- **RADDOSE-3D's own reference runs.** Its examples publish no outputs; its regression
+  test's two golden runs (a small insulin crystal, with and without escape) are
+  reproduced through this package's wrapper in every column, to the test's own tolerances.
 - **Dose against references:** photoelectric absorption of water within 4–5% of NIST's
   energy absorption at 10–20 keV (the rest is Compton scattering); 2560 photons/µm² per Gy
   at 12.4 keV in a protein crystal, against Holton's rule of thumb of about 2000.

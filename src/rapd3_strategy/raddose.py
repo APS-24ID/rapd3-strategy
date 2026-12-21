@@ -128,18 +128,18 @@ def input_text(beam: Beam, crystal: Crystal, energy_kev: float, cell, width: flo
     return "\n".join(lines)
 
 
-def run(
-    rd: Raddose3d, beam: Beam, crystal: Crystal, energy_kev: float, cell, width: float
-) -> RaddoseDose:
-    """Run RADDOSE-3D for a wedge of ``width`` degrees; raises RuntimeError on failure."""
+def run_input(rd: Raddose3d, text: str, seed: int | None = None) -> tuple[dict, str]:
+    """Run RADDOSE-3D on an input file's ``text``: its summary row (column name to value,
+    as text) and its version. Raises RuntimeError on failure."""
     where = rd.locate()
     if isinstance(where, str):
         raise RuntimeError(where)
     java, jar = where
+    seed = rd.seed if seed is None else seed
     with tempfile.TemporaryDirectory(prefix="rapd3-raddose-") as tmp:
         tmp_path = Path(tmp)
-        (tmp_path / "input.txt").write_text(input_text(beam, crystal, energy_kev, cell, width))
-        cmd = [java, "-jar", jar, "-i", "input.txt", "-s", str(rd.seed), "-p", "rd_"]
+        (tmp_path / "input.txt").write_text(text)
+        cmd = [java, "-jar", jar, "-i", "input.txt", "-s", str(seed), "-p", "rd_"]
         cmd += ["-o", "SummaryCSV:Summary.csv"]
         try:
             proc = subprocess.run(
@@ -155,6 +155,14 @@ def run(
     head = [h.strip() for h in rows[0]]
     row = dict(zip(head, (v.strip() for v in rows[1]), strict=False))
     m = re.search(r"version is: (\S+)", proc.stdout)
+    return row, (m.group(1) if m else "unknown")
+
+
+def run(
+    rd: Raddose3d, beam: Beam, crystal: Crystal, energy_kev: float, cell, width: float
+) -> RaddoseDose:
+    """Run RADDOSE-3D for a wedge of ``width`` degrees; raises RuntimeError on failure."""
+    row, version = run_input(rd, input_text(beam, crystal, energy_kev, cell, width))
     per_s = 1e6 / NOMINAL_EXPOSURE  # MGy over the nominal exposure -> Gy/s
     return RaddoseDose(
         last_dwd=float(row["Last DWD"]) * per_s,
@@ -163,5 +171,5 @@ def run(
         dwd=float(row["Average DWD"]) * per_s,
         max=float(row["Max Dose"]) * per_s,
         used_volume=float(row["Used Volume"]),
-        version=m.group(1) if m else "unknown",
+        version=version,
     )
