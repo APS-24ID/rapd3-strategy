@@ -17,10 +17,8 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         python: ["3.11", "3.13"]
-        # Hosted macOS runners are scarce, so macOS gets one Python version.
-        include:
-          - os: macos-latest
-            python: "3.13"
+        # macOS runs in its own workflow (ci-macos.yml), which may fail without failing
+        # this one: hosted macOS runners are scarce, and jobs are cancelled when none comes.
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
