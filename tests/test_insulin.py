@@ -49,6 +49,21 @@ def test_reads_the_snapshot():
     assert read_expt(RHOMBOHEDRAL).space_group == "R 3:H"
 
 
+def test_a_wedge_of_one_image_keeps_its_width(tmp_path):
+    """dxtbx writes one angle for a scan of one image, and the image's width beside it."""
+    doc = json.loads(CUBIC.read_text())
+    for scan, start in zip(doc["scan"], (290.0, 380.0), strict=True):
+        scan["image_range"] = [1, 1]
+        scan["properties"] = {"oscillation": [start], "oscillation_width": [1.0]}
+    path = tmp_path / "one_image.expt"
+    path.write_text(json.dumps(doc))
+    wedges = read_experiments(path)
+    assert [(w.scan_start, w.scan_width, w.scan_step) for w in wedges] == [
+        (290.0, 1.0, 1.0),
+        (380.0, 1.0, 1.0),
+    ]
+
+
 def test_eiger_16m_modules():
     panel = read_expt(CUBIC).panels[0]
     assert module_fraction(panel) == pytest.approx(0.931, abs=0.001)

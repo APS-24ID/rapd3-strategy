@@ -205,7 +205,9 @@ def _experiment(doc: dict, experiment: int) -> Model:
         osc = scan.get("oscillation")
         if osc is None:
             osc = scan["properties"]["oscillation"]
-            step = osc[1] - osc[0] if len(osc) > 1 else 0.0
+            # A scan of one image has one angle; dxtbx then gives the image's width as well.
+            widths = scan["properties"].get("oscillation_width")
+            step = osc[1] - osc[0] if len(osc) > 1 else widths[0] if widths else 0.0
             osc = (osc[0], step)
         first, last = scan["image_range"]
         start, step = float(osc[0]), float(osc[1])
